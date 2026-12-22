@@ -523,13 +523,71 @@ func test_steel_cannot_be_broken() -> bool:
 	ok(sparks > 3, "shots spark on it (%d)" % sparks)
 	ok(s.rocks.has(r) and r.pos == Vector3(0, 0, -160) and r.vel == Vector3.ZERO and r.flash == 0.0, "and do nothing to it")
 	ok(s.kills == 0, "nor do they count")
-	s = empty()
-	r = rock(s, Vector3(0, 0, -400), 16.0)
-	r.kind = Sim.STEEL
-	s._add_pickup(Vector3(30, 0, -400), Sim.FUEL)
+	return true
+
+## The user's wish: a fuel blast changes where the spheres fly, but doesn't break them.
+func test_fuel_blast_throws_steel() -> bool:
+	var s := empty()
+	var near := rock(s, Vector3(60, 0, -400), 15.0)
+	var off := rock(s, Vector3(-200, 0, -400), 15.0)
+	var far := rock(s, Vector3(0, 0, -950), 15.0)
+	var wheel := rock(s, Vector3(0, 90, -400), 15.0)
+	wheel.hub = Vector3(0, 130, -400)
+	wheel.wheel = Vector3(0, 0, 0.4)
+	for r in [near, off, far, wheel]:
+		r.kind = Sim.STEEL
+	s._add_pickup(Vector3(0, 0, -400), Sim.FUEL)
 	s._blow_up(s.pickups[0])
-	run(s, Sim.Controls.new(), 0.8)
-	ok(s.rocks.has(r) and r.vel == Vector3.ZERO, "a fuel blast doesn't move it")
+	run(s, Sim.Controls.new(), 1.0)
+	ok(s.rocks.size() == 4 and s.kills == 0, "it breaks none")
+	ok(near.vel.x > 100.0 and near.pos.x > 120.0, "a near one flies off (%.0f)" % near.vel.x)
+	ok(off.vel.x < -40.0 and off.vel.length() < near.vel.length(), "a farther one the other way, slower (%.0f)" % off.vel.x)
+	ok(far.vel == Vector3.ZERO, "a far one stays")
+	ok(wheel.wheel == Vector3.ZERO and wheel.vel.y > 60.0, "one in a turning wall breaks out")
+	var v := near.vel
+	run(s, Sim.Controls.new(), 0.5)
+	ok(near.vel == v, "one blast throws once")
+	return true
+
+func test_thrown_steel_knocks_steel() -> bool:
+	var s := empty()
+	var a := rock(s, Vector3(200, 0, -300), 14.0)
+	var b := rock(s, Vector3(260, 0, -300), 14.0)
+	a.kind = Sim.STEEL
+	b.kind = Sim.STEEL
+	s._set_loose(a, Vector3(100, 0, 0))
+	run(s, Sim.Controls.new(), 1.0)
+	ok(b.vel.x > 80.0 and a.vel.x < 20.0, "it passes its speed on (%.0f, %.0f)" % [a.vel.x, b.vel.x])
+	ok(absf(a.vel.x + b.vel.x - 100.0) < 0.1, "and none is lost or made")
+	ok(a.pos.distance_to(b.pos) >= 27.0, "they don't overlap")
+	return true
+
+## A blast in front of a wall must open the straight way.
+func test_blast_opens_a_wall() -> bool:
+	var walls := 0
+	var open := 0
+	var cans := 0
+	for i in 60:
+		var s := empty(i + 1)
+		s.steels = 5
+		s._lay_steel()
+		if s.rocks.size() < 5:
+			continue
+		walls += 1
+		run(s, Sim.Controls.new(), 0.1)
+		if s.pickups.is_empty():
+			continue
+		cans += 1
+		s._blow_up(s.pickups[0])
+		s.calm = 0.0
+		var c := Sim.Controls.new()
+		for k in 600:
+			s.step(1.0 / 60.0, c)
+			if s.over() or s.rocks.is_empty():
+				break
+		open += int(s.hits == 0)
+	ok(cans >= 3 and cans < walls, "some walls have a can (%d of %d)" % [cans, walls])
+	ok(open >= cans * 0.8, "shooting it opens the way (%d of %d)" % [open, cans])
 	return true
 
 ## Head-on into steel ends the flight, as the user asked. A touch on the side

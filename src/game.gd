@@ -129,7 +129,7 @@ func _stage(what: String) -> void:
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 150.0)
 			_begin()
 		"steel":
-			# The three ways steel gets in the way: --s=0 one, 1 a rolling one, 2 a wall.
+			# The three ways steel gets in the way: --s=0 one, 1 a rolling one, 2 a wall, 3 a wall and a fuel blast.
 			_hands_off = bot.skill < 0.0
 			bot.dodges = false
 			lesson = 99
@@ -137,11 +137,11 @@ func _stage(what: String) -> void:
 				bot = null
 			sim._face((sim.planet_pos - sim.pos).normalized())
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 200.0)
-			while sim.rocks.filter(func(r): return r.kind == Sim.STEEL).size() < [1, 1, 5][int(_args.get("s", "0"))]:
+			while sim.rocks.filter(func(r): return r.kind == Sim.STEEL).size() < [1, 1, 5, 5][int(_args.get("s", "0"))]:
 				sim.rocks = sim.rocks.filter(func(r): return r.kind != Sim.STEEL)
 				sim.steels = 0 if int(_args.get("s", "0")) == 0 else 5
 				sim._lay_steel()
-				if int(_args.get("s", "0")) == 2 and sim.rocks[-1].wheel == Vector3.ZERO:
+				if int(_args.get("s", "0")) >= 2 and sim.rocks[-1].wheel == Vector3.ZERO:
 					sim.rocks = sim.rocks.filter(func(r): return r.kind != Sim.STEEL)
 				if int(_args.get("s", "0")) == 1 and sim.rocks[-1].vel == Vector3.ZERO:
 					sim.rocks.pop_back()
@@ -151,6 +151,10 @@ func _stage(what: String) -> void:
 					r.pos -= back
 					r.hub -= back
 					r.age = 9.0
+			if int(_args.get("s", "0")) == 3:      # and a blast that throws it apart
+				var can := (sim.planet_pos - sim.pos).normalized() * 390.0 + sim.basis() * Vector3(21, 21, 0)
+				sim._add_pickup(sim.pos + can, Sim.FUEL)
+				sim._blow_up(sim.pickups[-1])
 			_begin()
 		"kinds":
 			# A harmless rock, one on its way here and one with fuel, close by.

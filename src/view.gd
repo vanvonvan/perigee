@@ -564,7 +564,7 @@ func _show_rocks(s: Sim) -> void:
 		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.age >= s.time - 0.02 else 0.0))
 		if r.kind == Sim.STEEL:
 			steels += 1
-			_steel.set_instance_transform(n, Transform3D(Basis(r.axis, r.spin * s.time).scaled(Vector3.ONE * r.r), r.pos))
+			_steel.set_instance_transform(n, Transform3D(Basis(r.axis, r.turned).scaled(Vector3.ONE * r.r), r.pos))
 			_steel.set_instance_custom_data(n, Color(r.heat, 0.0, fmod(r.id * 0.618, 1.0), seen if clear >= 1.0 else -clear))
 			continue
 		used[set_] = n + 1

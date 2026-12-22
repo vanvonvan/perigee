@@ -33,6 +33,7 @@ const CAN_SAFE := 1.5         # seconds a new can can't be shot, so that a fuel 
 const GUIDE := 2.0            # how strongly the tunnel turns the nose along itself
 const TUNNEL := 195.0         # the station carries the ship along, faster and for free
 const MAX_PITCH := 1.35
+const JOLT := 190.0            # how fast a fuel blast throws a sphere of steel, right beside it
 const UNITS_PER_MILE := 10.0
 
 class Controls:
@@ -52,6 +53,8 @@ class Rock:
 	var shape: int
 	var axis: Vector3
 	var spin: float
+	var turned := 0.0        # how far steel has spun; its spin can change
+	var loose := false       # steel that a blast has thrown
 	var age := 0.0
 	var heat := 0.0          # 0..1, how soon it will hit the ship
 	var flash := 0.0
@@ -75,6 +78,7 @@ class Wave:
 	var rocks := 0
 	var burnt_out := false
 	var felt := false        # has it passed the ship?
+	var thrown := {}         # the steel it has passed
 
 class Bolt:
 	var pos: Vector3
@@ -387,6 +391,8 @@ func _move_waves(dt: float) -> void:
 		if not over() and not w.felt and pos.distance_to(w.pos) < w.r:
 			w.felt = true
 			_shove(w)
+		if not over():
+			_throw_steel(w)
 		if not over() and not w.burnt_out:
 			for k in range(rocks.size() - 1, -1, -1):
 				var r := rocks[k]
@@ -407,6 +413,49 @@ func _move_waves(dt: float) -> void:
 		if w.r >= PUSH_R:
 			waves.remove_at(i)
 
+## Nothing breaks steel, but a fuel blast throws it, out of a turning wall too.
+func _throw_steel(w: Wave) -> void:
+	for r in rocks:
+		if r.kind != STEEL or w.thrown.has(r.id):
+			continue
+		var far := r.pos.distance_to(w.pos)
+		if far > w.r + r.r:
+			continue
+		w.thrown[r.id] = true
+		var force := 1.0 - far / PUSH_R
+		if force <= 0.0:
+			continue
+		var out := (r.pos - w.pos).normalized() if far > 0.1 else basis().x
+		_set_loose(r, r.vel + out * JOLT * force * 14.0 / r.r)
+		r.spin += signf(r.spin) * 7.0 * force
+
+func _set_loose(r: Rock, vel: Vector3) -> void:
+	r.wheel = Vector3.ZERO
+	r.loose = true
+	r.vel = vel
+
+## Thrown steel knocks other steel away, like billiard balls.
+func _knock_steel() -> void:
+	for a in rocks:
+		if not a.loose:
+			continue
+		for b in rocks:
+			if b.kind != STEEL or b == a or b.loose and b.id < a.id:
+				continue
+			var d := b.pos - a.pos
+			if d.length() >= a.r + b.r or d.length() < 0.01:
+				continue
+			var n := d.normalized()
+			var hard := (a.vel - b.vel).dot(n)
+			if hard <= 0.0:
+				continue
+			var ma := a.r ** 3
+			var mb := b.r ** 3
+			var hit := 1.9 * hard / (ma + mb)
+			_set_loose(b, b.vel + n * hit * ma)
+			a.vel -= n * hit * mb
+			events.append({t = "spark", pos = a.pos + n * a.r})
+
 ## The wave throws the ship aside and turns its nose away, but never hurts it,
 ## nor lets it be hurt by a rock it is thrown into.
 func _shove(w: Wave) -> void:
@@ -426,6 +475,7 @@ func _shove(w: Wave) -> void:
 	events.append({t = "shoved", force = force, side = side.x})
 
 func _move_rocks(dt: float) -> void:
+	_knock_steel()
 	var v := velocity()
 	var i := rocks.size() - 1
 	while i >= 0:
@@ -433,11 +483,16 @@ func _move_rocks(dt: float) -> void:
 		r.age += dt
 		if r.flash > 0.0:
 			r.flash = maxf(0.0, r.flash - dt * 7.0)
+		r.turned += r.spin * dt
 		if r.wheel != Vector3.ZERO:
 			_turn(r, dt)
 		else:
 			r.pos += r.vel * dt
-		if station and _rock_hits_station(r):
+		if station and r.loose and _rock_hits_station(r, true):
+			r.pos -= r.vel * dt
+			r.vel *= -0.6
+			events.append({t = "spark", pos = r.pos})
+		elif station and _rock_hits_station(r):
 			rocks.remove_at(i)
 			i -= 1
 			continue
@@ -565,7 +620,7 @@ func _take_pickups(dt: float) -> void:
 			score += 25 * multiplier()
 			events.append({t = "pickup", kind = p.kind, pos = p.pos})
 			pickups.remove_at(i)
-		elif dist > 900.0 or (dist > 260.0 and d.dot(forward()) > 0.0):
+		elif dist > 2000.0 or (dist > 260.0 and d.dot(forward()) > 0.0):
 			pickups.remove_at(i)
 
 func _measure() -> void:
@@ -757,13 +812,13 @@ func _open(g: Station.Gate) -> void:
 	score += worth
 	events.append({t = "door", pos = station.gate_spot(g), points = worth})
 
-func _rock_hits_station(r: Rock) -> bool:
+func _rock_hits_station(r: Rock, quiet := false) -> bool:
 	var s := station.along(r.pos)
 	if s < -Station.MOUTH - r.r or s > Station.LONG + r.r:
 		return false
 	if station.off(r.pos).length() > Station.outer(s) + r.r:
 		return false
-	if not inside and r.pos.distance_to(pos) < 600.0:
+	if not quiet and not inside and r.pos.distance_to(pos) < 600.0:
 		events.append({t = "boom", pos = r.pos, r = r.r, vel = Vector3.ZERO, kind = ROCK, points = 0})
 	return true
 
@@ -865,6 +920,9 @@ func _lay_steel() -> void:
 			for y in range(-1, 2):
 				if Vector2i(x, y) != hole and not (absi(x) == 2 and y != 0):
 					_add_steel(way, far, goal, right * x * 43.0 + up * y * 43.0, r, Vector3.ZERO, wheel)
+		# Often with a can in front: shoot it, and the wall flies apart.
+		if rocks[-1].kind == STEEL and rng.randf() < 0.6:
+			_add_pickup(pos + way * (far - 30.0) + (right * (1.0 if rng.randf() < 0.5 else -1.0) + up * (1.0 if rng.randf() < 0.5 else -1.0)) * 21.5, FUEL)
 
 func _turn(r: Rock, dt: float) -> void:
 	r.pos = r.hub + (r.pos - r.hub).rotated(r.wheel.normalized(), r.wheel.length() * dt)
