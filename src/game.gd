@@ -1,6 +1,7 @@
 extends Node3D
 ## Ties it together: the rules, the picture, the sound, the player's hands.
 
+const PIXELS := 3.0e6        # draw the 3D picture with at most this many, then scale it up
 const STEER_R := 0.40        # of the screen's height: the cursor this far out turns hardest
 
 var save_path := "user://settings.cfg"
@@ -53,6 +54,8 @@ func _ready() -> void:
 	get_window().min_size = Vector2i(800, 500)
 	_load()
 	_fit_window()
+	get_window().size_changed.connect(_fit_pixels)
+	_fit_pixels()
 	if _args.has("shots") or _args.has("perf"):
 		for t in str(_args.get("at", "")).split(",", false):
 			_shot_times.append(float(t))
@@ -60,6 +63,9 @@ func _ready() -> void:
 		_start(true)
 		if _args.has("title"):
 			_to_title()
+		view.zoom = float(_args.get("zoom", "1"))
+		if _args.has("blur"):
+			view.focus.visible = float(_args.blur) > 0.0
 		_stage(str(_args.get("stage", "")))
 		if _args.has("perf"):
 			RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
@@ -93,6 +99,11 @@ func _fit_window() -> void:
 	var k := minf(room.size.x * 0.85 / 1600.0, room.size.y * 0.85 / 900.0)
 	get_window().size = Vector2i(int(1600 * k), int(900 * k))
 	get_window().position = room.position + (room.size - get_window().size) / 2
+
+## Keeps very large screens fast. The words and gauges always stay sharp.
+func _fit_pixels() -> void:
+	var w := get_window().size
+	get_viewport().scaling_3d_scale = clampf(sqrt(PIXELS / maxf(1.0, w.x * w.y)), 0.6, 1.0)
 
 func _testing() -> bool:
 	return _args.has("shots") or _args.has("perf")

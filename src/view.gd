@@ -14,11 +14,13 @@ var ship := Node3D.new()
 var shake := 0.0
 var jolt := 0.0
 var title := false
+var zoom := 1.0              # below 1 brings the camera closer, for pictures
+var focus: MeshInstance3D
 
 var _rocks: Array[MultiMesh] = []
 var _bolts := MultiMesh.new()
 var _dust: ShaderMaterial
-var _flames: Array[MeshInstance3D] = []
+var _flame: MeshInstance3D
 var _flame_mat: ShaderMaterial
 var _engine_light := OmniLight3D.new()
 var _ship_mat: ShaderMaterial
@@ -63,6 +65,13 @@ func _ready() -> void:
 	camera.far = 24000.0
 	camera.near = 0.3
 	camera.current = true
+	var lens := QuadMesh.new()
+	lens.size = Vector2(2, 2)
+	var mat := _shader("focus")
+	mat.render_priority = Material.RENDER_PRIORITY_MIN
+	focus = _mesh(lens, mat, camera)
+	focus.position.z = -1.0
+	focus.custom_aabb = AABB(Vector3.ONE * -1e5, Vector3.ONE * 2e5)
 
 func _shader(file: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -145,15 +154,14 @@ func _make_space() -> void:
 
 func _make_ship() -> void:
 	add_child(ship)
-	_ship_mat = _edges(Color(0.20, 0.24, 0.33), Color(0.12, 0.75, 1.0), 0.011, 1.3)
+	_ship_mat = _edges(Color(0.25, 0.28, 0.36), Color(0.12, 0.75, 1.0), 0.012, 1.3)
+	_ship_mat.set_shader_parameter("metal", 1.0)
 	_mesh(Shapes.ship(), _ship_mat, ship)
 	_mesh(Shapes.canopy(), _edges(Color(0.02, 0.10, 0.16), Color(0.5, 0.95, 1.0), 0.012, 1.2), ship)
 	_flame_mat = _shader("flame")
 	var cone := Shapes.cone()
-	for x: float in [-1.3, 1.3]:
-		var f := _mesh(cone, _flame_mat, ship)
-		f.position = Vector3(x, 0.05, 2.5)
-		_flames.append(f)
+	_flame = _mesh(cone, _flame_mat, ship)
+	_flame.position = Vector3(0, 0, 3.3)
 	_engine_light.position = Vector3(0, 0.6, 3.6)
 	_engine_light.light_color = Color(0.3, 0.8, 1.0)
 	_engine_light.omni_range = 9.0
@@ -288,9 +296,8 @@ func _show_ship(s: Sim, dt: float) -> void:
 	if s.fuel < 12.0 and randf() < 0.25:
 		sputter = 0.2
 	var push := 0.0 if dry else remap(s.speed, Sim.BRAKE, Sim.BOOST, 0.55, 2.3) * sputter
-	for f in _flames:
-		f.scale = Vector3(0.30, 0.28, maxf(0.01, push * 3.6 + sin(_clock * 71.0) * 0.12))
-		f.visible = push > 0.0
+	_flame.scale = Vector3(0.58, 0.54, maxf(0.01, push * 4.6 + sin(_clock * 71.0) * 0.15))
+	_flame.visible = push > 0.0
 	_flame_mat.set_shader_parameter("power", 0.7 + push * 0.5)
 	_engine_light.light_energy = push * 1.4
 	_ship_mat.set_shader_parameter("edge_power", 0.3 if dry else 1.3)
@@ -305,7 +312,7 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 	var t := _clock * 38.0
 	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
 	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))
-	camera.transform = Transform3D(b, s.pos + _cam_basis * (Vector3(0, 3.9, 16.0 + rush * 2.5) if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
+	camera.transform = Transform3D(b, s.pos + _cam_basis * (Vector3(0, 3.6, 15.0 + rush * 2.5) * zoom if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
 	_dust.set_shader_parameter("eye", camera.position)
 	_dust.set_shader_parameter("velocity", s.velocity())
 	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))

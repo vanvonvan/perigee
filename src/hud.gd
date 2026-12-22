@@ -100,6 +100,7 @@ func _draw() -> void:
 	if sim == null:
 		return
 	if screen == "play" or screen == "paused":
+		_draw_cans()
 		_draw_pops()
 		_draw_goal()
 		_draw_gauges()
@@ -141,6 +142,22 @@ func _draw_pops() -> void:
 				p.spot = camera.unproject_position(p.at).clamp(Vector2(70, 90), size - Vector2(70, 90))
 		var a: float = 1.0 - pow(p.age / 0.9, 3.0)
 		_text(p.spot - Vector2(0, 14.0 + p.age * 46.0), p.words, p.size, Color(p.tint, a), 0)
+
+## Corners round each can in front, so that it can be seen from far away, and
+## a line to it once the ship is pulling it in.
+func _draw_cans() -> void:
+	for p in sim.pickups:
+		if camera.is_position_behind(p.pos):
+			continue
+		var at := camera.unproject_position(p.pos)
+		var far := p.pos.distance_to(sim.pos)
+		var tint := GOLD if p.kind == Sim.FUEL else GREEN
+		var r := clampf(3600.0 / maxf(far, 1.0), 13.0, 60.0)
+		if p.pulled and not camera.is_position_behind(sim.pos):
+			draw_line(camera.unproject_position(sim.pos), at, Color(tint, 0.55), 3.0, true)
+		for k: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			var c := at + k * r
+			draw_polyline(PackedVector2Array([c - Vector2(k.x * r * 0.5, 0), c, c - Vector2(0, k.y * r * 0.5)]), Color(tint, 0.9), 2.0, true)
 
 func _draw_goal() -> void:
 	var to := sim.planet_pos

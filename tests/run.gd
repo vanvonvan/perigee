@@ -157,6 +157,20 @@ func test_shooting() -> bool:
 	ok(s.kills == 0, "aim help doesn't hit rocks far from the aim")
 	return true
 
+func test_cans_come_to_the_ship() -> bool:
+	for speed: float in [Sim.CRUISE, Sim.BOOST]:
+		for side: float in [30.0, 65.0, 180.0]:
+			var s := empty()
+			s.fuel = 50.0
+			s.speed = speed
+			var c := Sim.Controls.new()
+			c.boost = speed == Sim.BOOST
+			s._add_pickup(Vector3(side, 0, -300), Sim.FUEL)
+			run(s, c, 3.0)
+			var got := has(s, "pickup")
+			ok(got == (side < 100.0), "speed %.0f, can %.0f to the side: taken %s" % [speed, side, got])
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI
@@ -186,7 +200,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach planet 1, in 10 flights.
-const EXPECT := {0.0: [1, 7], 0.5: [5, 10], 1.0: [8, 10]}
+const EXPECT := {0.0: [5, 9], 0.5: [8, 10], 1.0: [8, 10]}
 
 func play_bot(skill: float) -> void:
 	var won := 0

@@ -19,6 +19,8 @@ const FIRE_EVERY := 0.105
 const FUEL_SECONDS := 42.0   # a full tank at cruising speed
 const DRIFT_SECONDS := 10.0
 const NEAR_GAP := 10.0
+const PULL_R := 125.0         # cans this close come to the ship: about its turning circle
+const TAKE_R := 16.0
 const MAX_PITCH := 1.35
 const UNITS_PER_MILE := 10.0
 
@@ -48,6 +50,7 @@ class Rock:
 
 class Pickup:
 	var pos: Vector3
+	var pulled := false
 	var kind: int
 	var age := 0.0
 
@@ -204,7 +207,7 @@ func _shoot(dt: float, c: Controls) -> void:
 	_reload = FIRE_EVERY
 	_gun = 1 - _gun
 	var b := basis()
-	var from := pos + b * Vector3(1.9 if _gun == 1 else -1.9, -0.2, -1.5)
+	var from := pos + b * Vector3(2.1 if _gun == 1 else -2.1, -0.3, -1.4)
 	var dir := (c.aim - from).normalized()
 	if dir.dot(-b.z) < 0.2:
 		dir = -b.z
@@ -353,11 +356,14 @@ func _take_pickups(dt: float) -> void:
 		p.age += dt
 		var d := pos - p.pos
 		var dist := d.length()
-		if dist < 50.0:
-			p.pos += d.normalized() * minf(dist, (speed * 0.5 + 60.0) * dt)
-		if dist < 11.0:
+		p.pulled = dist < PULL_R
+		if p.pulled:
+			# Stronger the closer it is, and it keeps up with the ship.
+			var k := 1.0 - dist / PULL_R
+			p.pos += d.normalized() * minf(dist, speed * lerpf(0.55, 1.7, k) * dt)
+		if dist < TAKE_R:
 			if p.kind == FUEL:
-				fuel = minf(100.0, fuel + 30.0)
+				fuel = minf(100.0, fuel + 28.0)
 				if state == DRIFTING:
 					state = FLYING
 					score += 250
@@ -407,7 +413,7 @@ func _spawn(dt: float) -> void:
 		r.threat = true
 	_fuel_in -= dt
 	if _fuel_in <= 0.0:
-		_fuel_in = 10.0
+		_fuel_in = 14.0
 		var a := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(40.0, 130.0)
 		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)

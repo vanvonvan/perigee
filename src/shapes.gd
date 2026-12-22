@@ -1,9 +1,11 @@
 class_name Shapes
 extends RefCounted
 ## Builds every model in the game from code. UV.x of each corner is its
-## distance to the nearest edge, which the edge shader turns into light.
+## distance to the nearest edge, which the edge shader turns into light; UV.y is
+## how bright that light is.
 
 var st := SurfaceTool.new()
+var shine := 1.0             # how brightly the edges of the next faces glow
 
 func _init() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -40,7 +42,7 @@ func face(p: PackedVector3Array, out: Vector3) -> void:
 
 func _corner(v: Vector3, normal: Vector3, edge: float) -> void:
 	st.set_normal(normal)
-	st.set_uv(Vector2(edge, 0.0))
+	st.set_uv(Vector2(edge, shine))
 	st.add_vertex(v)
 
 ## Joins rings of points (all the same length) into a closed solid.
@@ -116,25 +118,38 @@ static func _blade(x: float, y: float, z0: float, z1: float, thick: float) -> Pa
 	var m := lerpf(z0, z1, 0.4)
 	return PackedVector3Array([Vector3(x, y, z0), Vector3(x, y + thick, m), Vector3(x, y, z1), Vector3(x, y - thick, m)])
 
-## The player's ship. It points along -Z.
+## The player's ship: a long dart with short wings, a gun on each tip and one
+## big engine in its tail. It points along -Z. Most of it is plain metal; only
+## the edges that show its shape glow.
 static func ship() -> ArrayMesh:
 	var s := Shapes.new()
-	s.loft([_oval(-4.6, 0.06, 0.05, 0, -0.12, 6), _oval(-2.9, 0.42, 0.24, 0, -0.05, 6), _oval(-0.6, 0.82, 0.50, 0, 0, 6), _oval(1.5, 0.78, 0.46, 0, 0, 6), _oval(2.3, 0.48, 0.30, 0, 0, 6)])
+	s.shine = 0.16
+	s.loft([_oval(-5.4, 0.05, 0.04, 0, -0.16), _oval(-3.9, 0.30, 0.18, 0, -0.10), _oval(-1.9, 0.66, 0.42, 0, -0.02), _oval(0.4, 0.92, 0.64), _oval(1.7, 0.90, 0.70), _oval(2.4, 0.76, 0.70)])
+	s.shine = 0.9
+	s.loft([_oval(2.4, 0.84, 0.78, 0, 0, 12), _oval(2.85, 0.84, 0.78, 0, 0, 12), _oval(3.4, 0.62, 0.58, 0, 0, 12)])
+	s.shine = 0.16
+	s.loft([_oval(-2.4, 0.16, 0.08, 0, -0.42), _oval(-1.3, 0.42, 0.20, 0, -0.56), _oval(1.2, 0.46, 0.22, 0, -0.66), _oval(2.2, 0.22, 0.10, 0, -0.60)])
 	for side: float in [-1.0, 1.0]:
-		s.loft([_blade(side * 0.6, 0.0, -1.5, 1.7, 0.17), _blade(side * 1.9, -0.12, -0.2, 1.8, 0.11), _blade(side * 3.5, -0.42, 1.2, 2.3, 0.03)])
-		s.loft([_blade(side * 3.5, -0.42, 0.2, 2.5, 0.05), _blade(side * 3.62, -0.1, 0.9, 2.6, 0.04), _blade(side * 3.7, 0.35, 1.9, 2.7, 0.02)])
-		s.loft([_oval(-0.5, 0.20, 0.18, side * 1.3, 0.05, 6), _oval(0.4, 0.42, 0.38, side * 1.3, 0.05, 6), _oval(2.2, 0.44, 0.40, side * 1.3, 0.05, 6), _oval(2.6, 0.32, 0.29, side * 1.3, 0.05, 6)])
+		# Air scoops, flush with the body.
+		s.shine = 0.3
+		s.loft([_oval(-1.1, 0.20, 0.26, side * 0.86, 0.02), _oval(-0.9, 0.27, 0.32, side * 0.88, 0.02), _oval(0.8, 0.26, 0.30, side * 0.90, 0.0), _oval(2.0, 0.08, 0.12, side * 0.84, 0.0)])
+		s.shine = 0.75
+		s.loft([_blade(side * 0.8, -0.08, -0.8, 2.1, 0.16), _blade(side * 2.05, -0.30, 0.7, 2.2, 0.06)])
+		s.shine = 0.3
+		s.loft([_oval(-1.3, 0.05, 0.05, side * 2.1, -0.30, 6), _oval(0.2, 0.06, 0.06, side * 2.1, -0.30, 6), _oval(0.3, 0.15, 0.14, side * 2.1, -0.30, 6), _oval(2.2, 0.15, 0.14, side * 2.1, -0.30, 6), _oval(2.6, 0.07, 0.06, side * 2.1, -0.30, 6)])
+		s.shine = 0.75
 		var fin: Array = []
-		for k: Array in [[0.35, 0.9, 2.3, 0.06], [1.15, 1.9, 2.75, 0.02]]:
-			var x: float = side * (0.95 + k[0] * 0.35)
-			var m: float = lerpf(k[1], k[2], 0.4)
-			fin.append(PackedVector3Array([Vector3(x, k[0], k[1]), Vector3(x + k[3], k[0], m), Vector3(x, k[0], k[2]), Vector3(x - k[3], k[0], m)]))
+		for k: Array in [[0.42, 0.55, 0.7, 2.3, 0.06], [0.95, 1.40, 1.9, 2.8, 0.02]]:
+			var x: float = side * k[0]
+			var m: float = lerpf(k[2], k[3], 0.4)
+			fin.append(PackedVector3Array([Vector3(x, k[1], k[2]), Vector3(x + k[4], k[1], m), Vector3(x, k[1], k[3]), Vector3(x - k[4], k[1], m)]))
 		s.loft(fin)
 	return s.done()
 
 static func canopy() -> ArrayMesh:
 	var s := Shapes.new()
-	s.loft([_oval(-2.5, 0.10, 0.05, 0, 0.18, 6), _oval(-1.4, 0.36, 0.30, 0, 0.36, 6), _oval(-0.3, 0.34, 0.26, 0, 0.42, 6), _oval(0.7, 0.12, 0.08, 0, 0.42, 6)])
+	s.shine = 0.45
+	s.loft([_oval(-3.0, 0.08, 0.04, 0, 0.12), _oval(-2.0, 0.28, 0.24, 0, 0.26), _oval(-0.9, 0.32, 0.26, 0, 0.40), _oval(0.5, 0.12, 0.08, 0, 0.50)])
 	return s.done()
 
 ## A supply can: a six-sided drum with collars.
