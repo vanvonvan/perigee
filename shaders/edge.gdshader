@@ -12,6 +12,7 @@ uniform float edge_power = 1.6;
 uniform float grain = 3.0;
 uniform float windows = 0.0; // small lit windows, for the station's outside
 uniform float stripes = 0.0; // warning stripes, for gates
+uniform float coarse = 1.0;  // bigger panels and windows, for things seen from far off
 uniform float metal = 0.0;   // 0 rock, 1 the ship's plating
 uniform float fade_from = 260.0;
 uniform float fade_to = 720.0;
@@ -57,7 +58,7 @@ void fragment() {
 	float beat = 1.0 + heat * 2.2 * (0.6 + 0.4 * sin(TIME * 26.0));
 	ALBEDO = base * (0.45 + n * 1.1) + c * 0.02;
 	// Plating: panels of slightly different metal, and light caught at the rim.
-	float panel = hash(floor(local * vec3(2.2, 3.0, 1.1)) + 4.0);
+	float panel = hash(floor(local / coarse * vec3(2.2, 3.0, 1.1)) + 4.0);
 	ALBEDO = mix(ALBEDO, base * (0.75 + 0.5 * panel), metal);
 	ROUGHNESS = mix(0.62 + n * 0.25, 0.30 + panel * 0.15, metal);
 	METALLIC = mix(0.15, 0.55, metal);
@@ -69,7 +70,7 @@ void fragment() {
 	}
 	vec3 lamps = vec3(0.0);
 	if (windows > 0.0) {
-		vec3 cell = local / vec3(4.5, 4.5, 6.0);
+		vec3 cell = local / coarse / vec3(4.5, 4.5, 6.0);
 		vec3 f = abs(fract(cell) - 0.5);
 		float on = step(0.90, hash(floor(cell) + 0.5)) * step(max(f.y, f.z), 0.24);
 		lamps = mix(vec3(1.0, 0.75, 0.4), vec3(0.5, 0.85, 1.0), step(0.6, hash(floor(cell) + 7.0))) * on * windows;

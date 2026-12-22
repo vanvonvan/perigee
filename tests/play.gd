@@ -70,6 +70,23 @@ func play() -> void:
 	game.sim.rocks.clear()
 	game.sim._threat_in = 1e9
 	game.sim._path_in = 1e9
+	# The sun dazzles unless something is in front of it, and scenery keeps its distance.
+	var up: Vector3 = View.SUN.normalized()
+	var here: Vector3 = game.sim.pos
+	ok(View.sun_seen(here, up, game.sim, false) == 1.0, "an open sky lets the sun shine in")
+	var block = game.sim._add_rock(here + up * 60.0, Vector3.ZERO, 6.0)
+	ok(View.sun_seen(here, up, game.sim, false) == 0.0, "a rock covers it")
+	block.pos = here - up * 60.0
+	ok(View.sun_seen(here, up, game.sim, false) == 1.0, "but not from behind")
+	game.sim.rocks.clear()
+	ok(View.sun_seen(game.sim.planet_pos - up * (game.sim.planet_r + 400.0), up, game.sim, false) == 0.0, "the planet covers it")
+	for w in 7:
+		var world = Worlds.of(w + 1)
+		ok(world.moons.size() > 0 and world.sky.size() > 0, "%s has its own sky and a moon" % world.name)
+		for m in world.moons:
+			ok(m[0].length() < game.view.camera.far - m[1], "%s: its moon is near enough to be drawn" % world.name)
+	ok(Far.keep_away(Vector3(0, 0, -3000), 1000.0, Vector3(0, 0, -2900)).distance_to(Vector3(0, 0, -2900)) > 3500.0, "scenery backs off from the ship")
+	ok(Far.keep_away(Vector3(0, 0, -9000), 1000.0, Vector3.ZERO) == Vector3(0, 0, -9000), "and stays put when far")
 	# Aim: the sight must be exactly where the shots go.
 	var all: Vector2 = root.get_visible_rect().size
 	for at: Vector2 in [all * 0.5, all * Vector2(0.2, 0.3), all * Vector2(0.9, 0.8)]:

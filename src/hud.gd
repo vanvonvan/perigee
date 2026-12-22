@@ -331,6 +331,7 @@ func _shade(a: float) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.005, 0.01, 0.03, a))
 
 func _draw_title() -> void:
+	_shade(0.42)      # the planet behind the words is bright
 	var mid := size.x * 0.5
 	_text(Vector2(mid, size.y * 0.27), "PERIGEE", 150, PALE, 0)
 	_text(Vector2(mid, size.y * 0.27 + 52), "You can't stop. Reach the planet.", 30, CYAN, 0, _plain)
@@ -338,10 +339,10 @@ func _draw_title() -> void:
 	for k: int in [1, 2]:
 		var box := flight_box(k)
 		var on := k == flight
-		draw_rect(box, Color(0.02, 0.05, 0.11, 0.8 if on else 0.5))
+		draw_rect(box, Color(0.02, 0.05, 0.11, 0.9 if on else 0.75))
 		draw_rect(box, Color(CYAN if on else PALE, 1.0 if on else 0.25), false, 2.0)
-		_text(box.position + Vector2(box.size.x * 0.5, 32), ["FIRST PLANET", "THE STATION"][k - 1], 24, PALE if on else Color(PALE, 0.6), 0)
-		_text(box.position + Vector2(box.size.x * 0.5, 58), "BEST  %s" % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.5), 0, _plain)
+		_text(box.position + Vector2(box.size.x * 0.5, 32), ["FIRST PLANET", "THE STATION"][k - 1], 24, PALE if on else Color(PALE, 0.75), 0)
+		_text(box.position + Vector2(box.size.x * 0.5, 58), "BEST  %s" % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.7), 0, _plain)
 	draw_rect(Rect2(0, size.y - 104, size.x, 104), Color(0.01, 0.02, 0.05, 0.6))
 	var cells := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON", "boost"], ["SPACE", "slow down"], ["ESC", "pause"]]
 	for i in cells.size():

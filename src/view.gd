@@ -60,6 +60,9 @@ var _planet_mat: ShaderMaterial
 var _station: StationView
 var _indoors := 0.0
 var orbit := 0.0             # for pictures: look at the ship from another side
+var glare := 0.0             # how much of the sun shines into the lens
+var sun_at := Vector2.ZERO   # where it is on the screen, 0-1
+var _far: Far
 var _back := 0.0             # how far the camera has pulled back from a crash
 
 func _ready() -> void:
@@ -191,6 +194,8 @@ func _make_space() -> void:
 	_mesh(ball, _air_mat, _planet).scale = Vector3.ONE * 1.10
 	_ring = _mesh(Shapes.ring(1.42, 2.35), _ring_mat, _planet)
 	_ring.rotation = Vector3(0.36, 0, 0.42)
+	_far = Far.new(_shader, _edges, noise, SUN.normalized())
+	add_child(_far)
 	# Dust.
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -307,6 +312,12 @@ func _wear(w: Worlds.World) -> void:
 	var sky := _env.sky.sky_material as ShaderMaterial
 	sky.set_shader_parameter("tint_a", w.sky_a)
 	sky.set_shader_parameter("tint_b", w.sky_b)
+	var plain := {where = Vector3.ZERO, grain = 2.1, gas = 1.0, threads = 0.0, band = 0.0, band_axis = Vector3.UP, band_tint = Color.WHITE, galaxy = Vector3.ZERO}
+	for k: String in plain:
+		sky.set_shader_parameter(k, w.sky.get(k, plain[k]))
+	sky.set_shader_parameter("sun_tint", w.sun)
+	_sun.light_color = w.sun.lerp(Color.WHITE, 0.3)
+	_far.begin(w, _planet.position.normalized())
 
 ## Reaching the planet: first the ship dives into the air, then, hidden by its
 ## glare, the picture cuts to a glide low over the ground at sunrise.
@@ -467,12 +478,44 @@ func step(s: Sim, dt: float, real: float) -> void:
 	if arriving >= 0.0:
 		_show_arrival(s, real)
 	_plasma.visible = arriving >= 0.0 and arriving < CUT + 2.2
+	_far.step(dt, camera.position)
+	_show_glare(s, real)
 	if _station:
 		_station.step(s, dt, camera.position)
 	# The sun doesn't shine through the station's walls.
 	_indoors = move_toward(_indoors, 1.0 if s.inside else 0.0, dt * 3.0)
 	_sun.light_energy = 3.4 * (1.0 - _indoors)
 	_env.ambient_light_energy = lerpf(0.55, 0.40, _indoors)
+
+## The sun dazzles only while nothing is in front of it.
+func _show_glare(s: Sim, real: float) -> void:
+	var to := SUN.normalized()
+	var want := 0.0
+	if to.dot(-camera.global_basis.z) > 0.1 and not s.inside:
+		sun_at = camera.unproject_position(camera.position + to * 1000.0) / get_viewport().get_visible_rect().size
+		want = sun_seen(camera.position, to, s, arriving >= CUT)
+		# Fades as it leaves the picture.
+		var out := maxf(absf(sun_at.x - 0.5), absf(sun_at.y - 0.5)) - 0.5
+		want *= 1.0 - smoothstep(0.0, 0.22, out)
+		if arriving >= CUT:
+			want *= 0.6      # the air is bright enough already
+	glare = lerpf(glare, want, 1.0 - exp(-real * 16.0))
+
+static func sun_seen(eye: Vector3, to: Vector3, s: Sim, landed: bool) -> float:
+	var seen := _past(eye, to, s.planet_pos, s.planet_r)
+	if not landed:
+		for r in s.rocks:
+			if seen > 0.0:
+				seen = minf(seen, _past(eye, to, r.pos, r.r))
+	return seen
+
+## 1 when a ball leaves the sun free, 0 when it covers it.
+static func _past(eye: Vector3, to: Vector3, at: Vector3, r: float) -> float:
+	var off := at - eye
+	var far := off.length()
+	if off.dot(to) <= 0.0 or far <= r:
+		return 1.0
+	return smoothstep(-0.018, 0.018, off.angle_to(to) - asin(r / far))
 
 ## In the tunnel only the rocks beyond its ends can be seen.
 static func hidden_by_walls(s: Sim, r: Sim.Rock) -> bool:

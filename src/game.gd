@@ -115,6 +115,18 @@ func _stage(what: String) -> void:
 			sim._face(-sim.station.place.basis.z)
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 80.0)
 			_begin()
+		"sun", "wreckage", "moon":
+			# Looks at the sun, the freighter or the first moon.
+			bot = null
+			lesson = 99
+			_hands_off = true
+			var to := View.SUN
+			if what != "sun":
+				to = view._far._things[-1 if what == "wreckage" else 0].home
+				sim.pos = to - to.normalized() * float(_args.get("s", str(to.length())))
+			sim._face(to.normalized())
+			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 150.0)
+			_begin()
 		"kinds":
 			# A harmless rock, one on its way here and one with fuel, close by.
 			bot = null
@@ -416,6 +428,11 @@ func _advance(dt: float, real: float) -> void:
 	m.set_shader_parameter("hurt_side", hurt_side)
 	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09)
 	m.set_shader_parameter("veil", view.veil)
+	m.set_shader_parameter("glare", view.glare)
+	m.set_shader_parameter("sun_at", view.sun_at)
+	m.set_shader_parameter("sun_tint", view.world.sun)
+	var all := get_viewport().get_visible_rect().size
+	m.set_shader_parameter("wide", all.x / all.y)
 	m.set_shader_parameter("veil_color", view.world.air.lerp(Color.WHITE, 0.35))
 	m.set_shader_parameter("flash", view.flash * view.flash)
 	m.set_shader_parameter("dim", 0.0 if sim.state == Sim.ARRIVED else 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))

@@ -308,6 +308,57 @@ static func cone() -> ArrayMesh:
 			t.add_vertex(v[0])
 	return t.commit()
 
+## A freighter broken in two, about 700 long: 0 the front, 1 the back, 2 loose
+## plates. It lies along Z with the break in the middle.
+static func wreck(part: int) -> ArrayMesh:
+	var m := Shapes.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5 + part
+	var slab := func(at: Vector3, size: Vector3, turn: Basis) -> void:
+		var rings: Array = []
+		for z: float in [-1.0, 1.0]:
+			var ring_ := PackedVector3Array()
+			for c: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+				ring_.append(at + turn * (Vector3(c.x, c.y, z) * size * 0.5))
+			rings.append(ring_)
+		m.loft(rings)
+	m.shine = 0.5
+	if part == 2:
+		for i in 46:
+			var far := rng.randf_range(20.0, 190.0)
+			var at := Vector3(rng.randfn(), rng.randfn(), rng.randfn() * 0.7).normalized() * far
+			var big := rng.randf_range(3.0, 20.0)
+			slab.call(at, Vector3(big, big * rng.randf_range(0.05, 0.4), big * rng.randf_range(0.5, 1.8)), Basis.from_euler(Vector3(rng.randf(), rng.randf(), rng.randf()) * TAU))
+		return m.done()
+	var d := -1.0 if part == 0 else 1.0
+	# The spine, its frames bare where it tore.
+	m.loft([_box(d * 78.0, 34.0, 30.0), _box(d * 200.0, 38.0, 34.0), _box(d * 330.0, 36.0, 34.0)] if d > 0.0 else [_box(-330.0, 34.0, 30.0), _box(-200.0, 38.0, 34.0), _box(-70.0, 34.0, 30.0)])
+	for i in 7:
+		var x := cos(TAU * i / 7.0) * 14.0
+		var y := sin(TAU * i / 7.0) * 12.0
+		var long := rng.randf_range(20.0, 62.0)
+		slab.call(Vector3(x, y, d * (76.0 - long * 0.5)), Vector3(2.4, 2.4, long), Basis.from_euler(Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(-0.12, 0.12), 0)))
+	# Cargo in rows along both sides, with gaps where some are gone.
+	for row in 5:
+		for side: float in [-1.0, 1.0]:
+			for level in 2:
+				if rng.randf() < 0.24:
+					continue
+				var tilt := Basis.from_euler(Vector3(rng.randf_range(-0.05, 0.05), rng.randf_range(-0.08, 0.08), 0)) if row == 0 else Basis.IDENTITY
+				slab.call(Vector3(side * 36.0, -13.0 + level * 27.0, d * (108.0 + row * 43.0)), Vector3(34.0, 24.0, 39.0), tilt)
+	if part == 0:
+		# The bridge.
+		m.loft([_box(-420.0, 14.0, 10.0, 0.0, 4.0), _box(-385.0, 44.0, 30.0), _box(-330.0, 60.0, 44.0)])
+		slab.call(Vector3(0, 33.0, -352.0), Vector3(38.0, 20.0, 26.0), Basis.IDENTITY)
+		slab.call(Vector3(0, 60.0, -345.0), Vector3(1.6, 40.0, 1.6), Basis.IDENTITY)
+	else:
+		# Engines, one of them gone.
+		m.loft([_box(330.0, 80.0, 60.0), _box(400.0, 88.0, 66.0), _box(415.0, 70.0, 50.0)])
+		for at: Vector2 in [Vector2(-24, 16), Vector2(24, 16), Vector2(-24, -16)]:
+			m.loft([_oval(412.0, 11.0, 11.0, at.x, at.y, 12), _oval(450.0, 17.0, 17.0, at.x, at.y, 12)])
+		slab.call(Vector3(0, 52.0, 372.0), Vector3(3.0, 50.0, 46.0), Basis.IDENTITY)
+	return m.done()
+
 ## A bell round something flying towards -Z, for burning air. UV.y runs back.
 static func bell() -> ArrayMesh:
 	var t := SurfaceTool.new()

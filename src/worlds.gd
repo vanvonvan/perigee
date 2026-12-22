@@ -18,6 +18,10 @@ class World:
 	var ring: Color          # black for none
 	var sky_a: Color
 	var sky_b: Color
+	var sky := {}            # the rest of the sky; names as in sky.gdshader
+	var sun := Color(1.0, 0.86, 0.68)
+	var moons: Array = []    # [place: right, up, ahead; radius; highlands; plains]
+	var wreck := Vector3.ZERO
 	var turn := 0.0          # which part of it the arrival flies over
 	var tip := 0.0
 
@@ -29,7 +33,45 @@ static func of(level: int) -> World:
 	if w.kind == LAVA:
 		w.turn = 1.0
 		w.tip = 1.0
+	_surround(level, w)
 	return w
+
+const GREY := Color(0.62, 0.60, 0.57)
+const SLATE := Color(0.17, 0.17, 0.20)
+static func _surround(level: int, w: World) -> void:
+	match level:
+		1:
+			w.sky = {gas = 1.0, band = 0.35, band_axis = Vector3(0.55, 0.75, 0.3), band_tint = Color(0.75, 0.7, 1.0)}
+			w.moons = [[Vector3(-8200, 3300, 13500), 1150.0, GREY, SLATE]]
+			w.wreck = Vector3(4300, 900, 7600)
+		2:
+			w.sky = {gas = 0.55, where = Vector3(4, 9, 2), band = 1.0, band_axis = Vector3(-0.62, 0.75, 0.15), band_tint = Color(0.70, 0.80, 1.0)}
+			w.sun = Color(1.0, 0.78, 0.52)
+			w.moons = [[Vector3(-7600, 4300, 15000), 620.0, Color(0.60, 0.42, 0.32), Color(0.25, 0.13, 0.10)], [Vector3(9800, -2600, 12500), 900.0, GREY, SLATE]]
+			w.wreck = Vector3(-5200, -1300, 9800)
+		3:
+			w.sky = {gas = 1.25, where = Vector3(12, 3, 7), grain = 1.5, band = 0.25, band_axis = Vector3(0.1, 0.9, 0.5), band_tint = Color(1.0, 0.8, 0.6)}
+			w.sun = Color(1.0, 0.92, 0.80)
+			w.moons = [[Vector3(-7000, 2600, 12000), 520.0, Color(0.80, 0.66, 0.36), Color(0.45, 0.22, 0.08)], [Vector3(8600, 4200, 15500), 900.0, Color(0.66, 0.72, 0.78), Color(0.30, 0.36, 0.42)], [Vector3(6500, -3400, 10500), 360.0, GREY, SLATE], [Vector3(-10500, -1500, 17000), 760.0, Color(0.50, 0.38, 0.30), SLATE]]
+		4:
+			w.sky = {gas = 1.2, threads = 1.0, where = Vector3(1, 14, 5), grain = 1.7, band = 0.2}
+			w.sun = Color(0.80, 0.90, 1.0)
+			w.moons = [[Vector3(8800, 3600, 14000), 1300.0, Color(0.70, 0.80, 0.88), Color(0.30, 0.40, 0.52)]]
+			w.wreck = Vector3(-4400, 1500, 8200)
+		5:
+			w.sky = {gas = 1.6, where = Vector3(6, 2, 17), grain = 2.8}
+			w.sun = Color(1.0, 0.55, 0.30)
+			w.moons = [[Vector3(-8600, 3900, 13800), 1000.0, Color(0.34, 0.24, 0.22), Color(0.10, 0.06, 0.06)]]
+			w.wreck = Vector3(4800, -900, 8800)
+		6:
+			w.sky = {gas = 0.5, where = Vector3(9, 9, 1), threads = 0.35, band = 0.15, galaxy = Vector3(0.34, 0.42, -0.84)}
+			w.sun = Color(0.78, 0.80, 1.0)
+			w.moons = [[Vector3(-7800, 3000, 13000), 820.0, Color(0.55, 0.52, 0.68), Color(0.22, 0.20, 0.34)], [Vector3(9400, -2400, 15000), 520.0, GREY, SLATE]]
+		_:
+			w.sky = {gas = 1.5, where = Vector3(3, 6, 21), grain = 1.3, threads = 0.4}
+			w.sun = Color(0.95, 1.0, 0.72)
+			w.moons = [[Vector3(-9000, -2200, 14000), 1500.0, Color(0.46, 0.50, 0.40), Color(0.18, 0.22, 0.16)]]
+			w.wreck = Vector3(4600, 1700, 8000)
 
 static func _look(level: int) -> World:
 	match level:
