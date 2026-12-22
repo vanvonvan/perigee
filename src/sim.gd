@@ -13,6 +13,8 @@ const BOOST := 310.0
 const BRAKE := 95.0
 const FIELD_R := 700.0       # rocks live inside this distance
 const FIELD_N := 420
+const SPECK := 75.0          # new rocks start this many times their size away, so they look tiny
+const WARNING := 3.6         # and at least this many seconds of flying away
 const BOLT_SPEED := 1100.0
 const BOLT_LIFE := 0.75
 const FIRE_EVERY := 0.105
@@ -55,6 +57,7 @@ class Rock:
 	var threat := false
 	var tail := false        # crosses the way ahead, trailing dust
 	var dead := false
+	var reach := 0.0         # farther away than this it is left behind
 
 class Pickup:
 	var pos: Vector3
@@ -428,7 +431,7 @@ func _move_rocks(dt: float) -> void:
 			continue
 		var d := r.pos - pos
 		var d2 := d.length_squared()
-		if d2 > FIELD_R * FIELD_R * 1.1:
+		if d2 > r.reach * r.reach:
 			if r.threat or rocks.size() > FIELD_N:
 				rocks.remove_at(i)
 			else:
@@ -738,16 +741,20 @@ func _spawn(dt: float) -> void:
 	_path_in -= dt * speed / CRUISE
 	if _path_in <= 0.0:
 		_path_in = lerpf(0.42, 0.24, p)
-		var at := _ahead(560.0, rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
-		_add_rock(at, _in_ball(10.0), _size())
+		var big := _size()
+		var at := _ahead(first_seen(big, speed), rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
+		_add_rock(at, _in_ball(10.0), big)
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
 		_threat_in = lerpf(1.35, 0.5, p) * rng.randf_range(0.8, 1.2)
-		var at := _ahead(600.0, rng.randf_range(-230.0, 230.0), rng.randf_range(-120.0, 150.0))
 		var pace := rng.randf_range(50.0, 110.0)
-		var meet := pos + velocity() * (600.0 / (speed + pace)) + _in_ball(3.0)
-		var r := _add_rock(at, (meet - at) / (600.0 / (speed + pace)), rng.randf_range(3.5, 8.0))
+		var big := rng.randf_range(3.5, 8.0)
+		var far := first_seen(big, speed + pace * 0.5)
+		var at := _ahead(far, rng.randf_range(-230.0, 230.0), rng.randf_range(-120.0, 150.0))
+		var soon := far / (speed + pace)
+		var meet := pos + velocity() * soon + _in_ball(3.0)
+		var r := _add_rock(at, (meet - at) / soon, big)
 		r.threat = true
 	# Rocks that cross the way ahead from the side, sometimes a whole shower.
 	_cross_in -= dt
@@ -772,7 +779,7 @@ func _cross(count: int) -> void:
 	var a := rng.randf_range(-0.5, 0.5) + (PI if rng.randf() < 0.5 else 0.0)
 	var from := b.x * cos(a) + b.y * sin(a)
 	var pace := rng.randf_range(75.0, 135.0)
-	var soon := rng.randf_range(2.7, 3.5)
+	var soon := rng.randf_range(3.6, 4.4)
 	# Where the ship will be. A lone rock often really is on course for it.
 	var meet := pos + velocity() * soon
 	for i in count:
@@ -786,6 +793,10 @@ func _ahead(far: float, right: float, up: float) -> Vector3:
 	var b := basis()
 	return pos - b.z * far + b.x * right + b.y * up
 
+## How far off a rock has to start: a speck, and with time left to dodge it.
+static func first_seen(r: float, pace: float) -> float:
+	return maxf(FIELD_R, maxf(r * SPECK, pace * WARNING))
+
 func _add_rock(at: Vector3, vel: Vector3, r: float) -> Rock:
 	var k := Rock.new()
 	_next_id += 1
@@ -793,6 +804,7 @@ func _add_rock(at: Vector3, vel: Vector3, r: float) -> Rock:
 	k.pos = at
 	k.vel = vel
 	k.r = r
+	k.reach = maxf(maxf(FIELD_R, r * SPECK), at.distance_to(pos)) * 1.05
 	k.hp = 1 if r < 5.0 else (2 if r < 10.0 else 5)
 	k.shape = rng.randi()
 	k.axis = _in_ball(1.0).normalized()
@@ -807,7 +819,9 @@ func _recycle(r: Rock) -> void:
 	var dir := _in_ball(1.0).normalized()
 	if dir.dot(forward()) < 0.0 and rng.randf() < 0.8:
 		dir = -dir
-	r.pos = pos + dir * FIELD_R
+	var far := first_seen(r.r, speed) if dir.dot(forward()) > 0.5 else maxf(FIELD_R, r.r * SPECK)
+	r.pos = pos + dir * far
+	r.reach = far * 1.05
 	r.vel = _in_ball(9.0)
 	r.age = 0.0
 	r.closing = false

@@ -211,7 +211,7 @@ func test_rocks_cross_from_the_side() -> bool:
 		s._cross(1)
 		var r := s.rocks[0]
 		ok(absf(r.vel.normalized().dot(s.forward())) < 0.1, "it flies across our way")
-		ok(r.pos.distance_to(s.pos) < Sim.FIELD_R, "it starts inside the field")
+		ok(r.pos.distance_to(s.pos) < r.reach, "it isn't dropped as soon as it starts")
 		var least := 999.0
 		for k in 300:
 			s.step(1.0 / 60.0, Sim.Controls.new())
@@ -502,3 +502,38 @@ func play_bot(skill: float, level: int) -> void:
 	print("planet %d bot %.1f won %d of 10:%s" % [level, skill, won, line])
 	var want: Array = EXPECT[level][skill]
 	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])
+
+## The user saw huge rocks appear from nowhere. A new one ahead must be a speck,
+## with time left to dodge it, however fast the ship goes.
+func test_no_sudden_rocks() -> bool:
+	for mode: String in ["cruise", "boost", "brake"]:
+		var s := Sim.new(31)
+		var bot := Bot.new(0.8)
+		var widest := 0.0
+		var soonest := 99.0
+		var born := 0
+		while not s.over() and s.time < 25.0:
+			var c := bot.play(s, 1.0 / 60.0)
+			c.boost = mode == "boost"
+			c.brake = mode == "brake"
+			s.fuel = 90.0
+			s.hull = 100.0
+			s.step(1.0 / 60.0, c)
+			s.events.clear()
+			for r in s.rocks:
+				var d := r.pos - s.pos
+				if r.age > 0.017 or s.time < 0.1 or d.dot(s.forward()) < 0.75 * d.length():
+					continue
+				born += 1
+				widest = maxf(widest, rad_to_deg(2.0 * atan(r.r * 1.12 / d.length())))
+				soonest = minf(soonest, d.length() / (s.velocity() - r.vel).length())
+		ok(born > 100, "%s: rocks appeared (%d)" % [mode, born])
+		ok(widest < 2.5, "%s: a new rock looks tiny (%.1f degrees)" % [mode, widest])
+		ok(soonest > 2.4, "%s: a new rock leaves time to dodge (%.1f s)" % [mode, soonest])
+	ok(View.near_fade(1.0, 19.0) == 0.0 and View.near_fade(60.0, 19.0) == 1.0, "a rock at the camera is see-through")
+	var last := 0.0
+	for i in 200:
+		var now := View.near_fade(20.0 + i * 0.2, 19.0)
+		ok(now - last < 0.05, "and changes gradually")
+		last = now
+	return true

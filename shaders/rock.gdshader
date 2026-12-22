@@ -31,9 +31,12 @@ vec4 look(vec3 p, vec3 w) {
 }
 
 void fragment() {
+	// Below 0: see-through because it is right at the camera, but fully lit.
+	float there = info.w < 0.0 ? -info.w : info.w * 2.5;
+	float lit_in = info.w < 0.0 ? 1.0 : info.w;
 	// Fading in: first more and more of its points show, still black against the
 	// dark, then it gets its light.
-	if (info.w < 0.4 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w * 2.5) discard;
+	if (there < 0.999 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= there) discard;
 	vec3 n = normalize(facing);
 	vec3 w = pow(abs(n), vec3(5.0));
 	w /= w.x + w.y + w.z;
@@ -57,7 +60,7 @@ void fragment() {
 	paint = mix(paint, vec3(0.235, 0.235, 0.25), step(0.86, own));
 	paint *= 0.18 + 0.95 * grain * grain * 1.6;
 	paint *= mix(1.0, 0.30, smoothstep(0.0, 0.7, UV.x)) * (0.55 + 0.7 * UV.y);
-	float seen = smoothstep(0.25, 1.0, info.w);
+	float seen = smoothstep(0.25, 1.0, lit_in);
 	ALBEDO = paint * seen;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.25;

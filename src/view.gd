@@ -534,7 +534,9 @@ func _show_rocks(s: Sim) -> void:
 		var set_ := (r.shape % Boulder.KINDS) * 3 + (0 if looks < 16.0 else (1 if looks < 45.0 else 2))
 		var n := used[set_]
 		# Never let a rock swallow the camera.
-		if r.pos.distance_squared_to(camera.position) < pow(r.r * 1.35 + 2.0, 2.0):
+		# It turns see-through as it gets close, so it never blinks out or in.
+		var clear := near_fade(r.pos.distance_to(camera.position), r.r)
+		if clear <= 0.0:
 			continue
 		if n >= 200 or hidden_by_walls(s, r):
 			continue
@@ -548,10 +550,14 @@ func _show_rocks(s: Sim) -> void:
 			_tails.set_instance_custom_data(tails, Color(seen, 0, 0, 0))
 			tails += 1
 		_rocks[set_].set_instance_transform(n, rock_place(r, s.time))
-		_rocks[set_].set_instance_custom_data(n, Color(r.heat, r.flash, (1.0 if r.kind == Sim.FUEL_ROCK else 0.0) + fmod(r.id * 0.618, 1.0) * 0.98, seen))
+		_rocks[set_].set_instance_custom_data(n, Color(r.heat, r.flash, (1.0 if r.kind == Sim.FUEL_ROCK else 0.0) + fmod(r.id * 0.618, 1.0) * 0.98, seen if clear >= 1.0 else -clear))
 	for i in _rocks.size():
 		_rocks[i].visible_instance_count = used[i]
 	_tails.visible_instance_count = tails
+
+## 0 when the camera would be inside a rock, 1 when it is well clear of it.
+static func near_fade(far: float, r: float) -> float:
+	return smoothstep(r * 1.2 + 1.0, r * 1.2 + 1.0 + maxf(9.0, r * 0.6), far)
 
 static func rock_place(r: Sim.Rock, time: float) -> Transform3D:
 	return Transform3D(Basis(r.axis, r.spin * time).scaled(Vector3.ONE * r.r * 1.12), r.pos)
