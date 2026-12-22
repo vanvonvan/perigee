@@ -52,12 +52,14 @@ func _ready() -> void:
 		_rocks.append(mm)
 		_place(mm, rock_mat)
 	_tails.transform_format = MultiMesh.TRANSFORM_3D
+	_tails.use_custom_data = true
 	_tails.mesh = Shapes.cone()
 	_tails.instance_count = 48
 	_tails.visible_instance_count = 0
 	var dusty := _shader("flame")
 	dusty.set_shader_parameter("color", Color(0.45, 0.6, 1.0))
 	dusty.set_shader_parameter("power", 0.42)
+	dusty.set_shader_parameter("instanced", true)
 	_place(_tails, dusty)
 	_make_ship()
 	_bolts.transform_format = MultiMesh.TRANSFORM_3D
@@ -270,17 +272,22 @@ func _show_rocks(s: Sim) -> void:
 		if n >= 260:
 			continue
 		used[r.shape] = n + 1
-		var grow := minf(1.0, r.age * 1.6 + (1.0 if s.time < 0.5 else 0.0))
+		# New rocks fade in at their full size. Growing would look like rushing
+		# closer, and the end of it like braking.
+		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.age >= s.time - 0.02 else 0.0))
 		if r.tail and tails < 48:
 			var along := Basis.looking_at(r.vel, Vector3.UP if absf(r.vel.normalized().y) < 0.99 else Vector3.RIGHT)
-			_tails.set_instance_transform(tails, Transform3D(along, r.pos).scaled_local(Vector3(r.r * 0.85, r.r * 0.85, (14.0 + r.r * 9.0) * minf(1.0, r.age))))
+			_tails.set_instance_transform(tails, Transform3D(along, r.pos).scaled_local(Vector3(r.r * 0.85, r.r * 0.85, 14.0 + r.r * 9.0)))
+			_tails.set_instance_custom_data(tails, Color(seen, 0, 0, 0))
 			tails += 1
-		var b := Basis(r.axis, r.spin * s.time).scaled(Vector3.ONE * r.r * 1.12 * grow)
-		_rocks[r.shape].set_instance_transform(n, Transform3D(b, r.pos))
-		_rocks[r.shape].set_instance_custom_data(n, Color(r.heat, r.flash, 1.0 if r.kind == Sim.FUEL_ROCK else 0.0, 0.0))
+		_rocks[r.shape].set_instance_transform(n, rock_place(r, s.time))
+		_rocks[r.shape].set_instance_custom_data(n, Color(r.heat, r.flash, 1.0 if r.kind == Sim.FUEL_ROCK else 0.0, seen))
 	for i in SHAPES:
 		_rocks[i].visible_instance_count = used[i]
 	_tails.visible_instance_count = tails
+
+static func rock_place(r: Sim.Rock, time: float) -> Transform3D:
+	return Transform3D(Basis(r.axis, r.spin * time).scaled(Vector3.ONE * r.r * 1.12), r.pos)
 
 func _show_pickups(s: Sim) -> void:
 	while _pickups.size() < s.pickups.size():
@@ -303,11 +310,11 @@ func _show_pickups(s: Sim) -> void:
 		n.position = p.pos
 		var body := n.get_child(0) as MeshInstance3D
 		body.rotation = Vector3(p.age * 1.1, p.age * 1.7, 0)
-		body.scale = Vector3.ONE * 1.5 * minf(1.0, p.age * 2.0)
+		body.scale = Vector3.ONE * 1.5
 		(body.material_override as ShaderMaterial).set_shader_parameter("edge", tint)
 		var glow := (n.get_child(1) as MeshInstance3D).material_override as ShaderMaterial
 		glow.set_shader_parameter("color", tint)
-		glow.set_shader_parameter("power", 0.75 + 0.35 * sin(p.age * 6.0))
+		glow.set_shader_parameter("power", (0.75 + 0.35 * sin(p.age * 6.0)) * minf(1.0, p.age))
 
 func _show_waves(s: Sim) -> void:
 	while _waves.size() < s.waves.size():

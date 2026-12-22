@@ -223,6 +223,33 @@ func test_rocks_cross_from_the_side() -> bool:
 	ok(close >= 24, "most of them pass close (%d of 30)" % close)
 	return true
 
+func test_rocks_keep_their_speed() -> bool:
+	var s := Sim.new(77)
+	var was := {}
+	var changed := 0
+	for i in 900:
+		s.step(1.0 / 60.0, Sim.Controls.new())
+		s.hull = 100.0
+		if s.hits > 0:       # a graze may push a rock; that isn't what is tested
+			s.hits = 0
+			was.clear()
+		for r in s.rocks:
+			if was.has(r.id) and r.age > 0.05 and not (was[r.id] as Vector3).is_equal_approx(r.vel):
+				changed += 1
+			was[r.id] = r.vel
+	ok(changed == 0, "no rock changes speed by itself (%d did)" % changed)
+	return true
+
+func test_new_rocks_do_not_grow() -> bool:
+	# Growing looks like rushing closer, and the end of it like braking.
+	var s := empty()
+	var r := rock(s, Vector3(0, 0, -500), 6.0)
+	var first := View.rock_place(r, s.time).basis.get_scale().x
+	run(s, Sim.Controls.new(), 0.7)
+	var later := View.rock_place(r, s.time).basis.get_scale().x
+	ok(first > 6.0 and is_equal_approx(first, later), "a new rock has its full size at once (%.2f, %.2f)" % [first, later])
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI

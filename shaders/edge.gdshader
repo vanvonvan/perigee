@@ -1,7 +1,8 @@
 shader_type spatial;
 // Dark facets with glowing edges, for rocks, wreckage and the ship.
 // UV.x is the distance to the nearest edge, in the model's own units.
-// Instances (rocks) also send: x heat 0-1, y flash 0-1, z golden 0 or 1.
+// Instances (rocks) also send: x heat 0-1, y flash 0-1, z golden 0 or 1, w how
+// far it has faded in 0-1.
 uniform vec3 base : source_color = vec3(0.05, 0.06, 0.09);
 uniform vec3 edge : source_color = vec3(0.30, 0.45, 0.95);
 uniform vec3 hot : source_color = vec3(1.0, 0.06, 0.16);
@@ -30,12 +31,14 @@ float noise(vec3 x) {
 }
 
 void vertex() {
-	info = instanced ? INSTANCE_CUSTOM : vec4(0.0);
+	info = instanced ? INSTANCE_CUSTOM : vec4(0.0, 0.0, 0.0, 1.0);
 	local = VERTEX;
 	dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 }
 
 void fragment() {
+	// Fading in: more and more of its points show. The distance blur smooths them.
+	if (info.w < 0.999 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w) discard;
 	float heat = info.x;
 	float px = fwidth(UV.x);
 	float w = max(edge_width, px * 0.9);
