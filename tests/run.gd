@@ -374,6 +374,91 @@ func test_station_doors_and_gates() -> bool:
 	ok(s.state == Sim.FLYING and s.hits == 0, "the free side is free")
 	return true
 
+func test_pickups_fill_up_to_the_top() -> bool:
+	for kind: int in [Sim.FUEL, Sim.REPAIR]:
+		for start: float in [30.0, 95.0]:
+			var s := empty()
+			s.fuel = start
+			s.hull = start
+			s._add_pickup(s.pos, kind)
+			s.step(1.0 / 60.0, Sim.Controls.new())
+			var full := minf(100.0, start + (26.0 if kind == Sim.FUEL else 35.0))
+			var got := s.fuel if kind == Sim.FUEL else s.hull
+			var other := s.hull if kind == Sim.FUEL else s.fuel
+			ok(absf(got - full) < 0.2, "pickup %d fills %.0f to %.0f (got %.1f)" % [kind, start, full, got])
+			ok(absf(other - start) < 0.2, "and leaves the other gauge alone")
+			ok(s.score >= 25.0, "and gives points")
+	return true
+
+func test_tank_lasts_as_long_as_it_says() -> bool:
+	var s := empty()
+	s.pos = Vector3(0, 0, 1e5)       # a long way from anything
+	while s.state == Sim.FLYING:
+		s.step(1.0 / 60.0, Sim.Controls.new())
+	ok(absf(s.time - Sim.FUEL_SECONDS) < 0.2, "a full tank lasts %.1f s" % s.time)
+	return true
+
+func test_hull_runs_out() -> bool:
+	var s := empty()
+	s.hull = 5.0
+	s._hurt(4.0, Vector3.RIGHT, true)
+	ok(s.state == Sim.FLYING, "a little hull is enough")
+	s._hurt(4.0, Vector3.RIGHT, true)
+	ok(s.state == Sim.LOST and s.hull == 0.0 and s.lost_to == "SHIP DESTROYED", "no hull left loses")
+	return true
+
+func test_miles_count_once() -> bool:
+	var s := empty()
+	s.best_gap = s.gap()
+	s._measure()
+	var toward := s.planet_pos.normalized()
+	s.pos += toward * 1000.0
+	s._measure()
+	ok(absf(s.score - 100.0) < 0.5, "100 miles closer is 100 points (%.1f)" % s.score)
+	s.pos -= toward * 500.0
+	s._measure()
+	s.pos += toward * 500.0
+	s._measure()
+	ok(absf(s.score - 100.0) < 0.5, "going back and forth earns nothing more")
+	return true
+
+func test_multiplier_multiplies() -> bool:
+	var got: Array[float] = []
+	for chain: float in [0.0, 8.0]:
+		var s := empty()
+		s.chain = chain
+		s._add_pickup(s.pos, Sim.FUEL)
+		var m := s.multiplier()
+		s._take_pickups(0.01)
+		got.append(s.score / m)
+	ok(got[0] == 25.0 and got[1] == 25.0, "points are multiplied (%s)" % [got])
+	return true
+
+func test_arrival_bonus() -> bool:
+	var got: Array[float] = []
+	for left: float in [0.5, 1.0]:
+		var s := empty()
+		s.pos = s.planet_pos + Vector3(0, 0, s.planet_r + 300.0)
+		s.best_gap = s.gap()
+		s.fuel = 100.0 * left
+		s.hull = 100.0 * left
+		s._measure()
+		got.append(s.score)
+	ok(got == [750.0, 1500.0], "fuel and hull left are worth points (%s)" % [got])
+	return true
+
+func test_station_points() -> bool:
+	var s := station_sim(-1200.0)
+	s.station.gates.clear()
+	s.station.cans.clear()
+	run(s, Sim.Controls.new(), 9.0)
+	ok(s.station.hoops.all(func(h): return h.taken), "flying straight in takes every hoop")
+	while s.inside:
+		s.step(1.0 / 60.0, Sim.Controls.new())
+	var end: Array = s.events.filter(func(e): return e.t == "through")
+	ok(end.size() == 1 and end[0].clean and end[0].points == 1000 * s.multiplier(), "a clean way through pays double")
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI
