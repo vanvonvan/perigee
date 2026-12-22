@@ -16,6 +16,8 @@ var title := false
 var zoom := 1.0              # below 1 brings the camera closer, for pictures
 
 var _rocks: Array[MultiMesh] = []
+var _steel := MultiMesh.new()
+var _steel_mat: ShaderMaterial
 var _bolts := MultiMesh.new()
 var _tails := MultiMesh.new()
 var _dust: ShaderMaterial
@@ -79,6 +81,18 @@ func _ready() -> void:
 			mm.visible_instance_count = 0
 			_rocks.append(mm)
 			_place(mm, rock_mat)
+	_steel_mat = _shader("steel")
+	_steel.transform_format = MultiMesh.TRANSFORM_3D
+	_steel.use_custom_data = true
+	var round_ := SphereMesh.new()
+	round_.radius = 1.0
+	round_.height = 2.0
+	round_.radial_segments = 64
+	round_.rings = 32
+	_steel.mesh = round_
+	_steel.instance_count = 100
+	_steel.visible_instance_count = 0
+	_place(_steel, _steel_mat)
 	_tails.transform_format = MultiMesh.TRANSFORM_3D
 	_tails.use_custom_data = true
 	_tails.mesh = Shapes.cone()
@@ -316,6 +330,8 @@ func _wear(w: Worlds.World) -> void:
 	for k: String in plain:
 		sky.set_shader_parameter(k, w.sky.get(k, plain[k]))
 	sky.set_shader_parameter("sun_tint", w.sun)
+	_steel_mat.set_shader_parameter("sky_a", w.sky_a)
+	_steel_mat.set_shader_parameter("sky_b", w.sky_b)
 	_sun.light_color = w.sun.lerp(Color.WHITE, 0.3)
 	_far.begin(w, _planet.position.normalized())
 
@@ -403,6 +419,8 @@ func show_events(s: Sim) -> void:
 				shake = maxf(shake, 0.10)
 			"chip":
 				_blast(e.pos, 0.9, Vector3.ZERO, HEAT)
+			"spark":
+				_blast(e.pos, 1.2, Vector3.ZERO, Color(1.0, 0.85, 0.55))
 			"boom":
 				_blast(e.pos, e.r, e.vel, GOLD if e.kind == Sim.FUEL_ROCK else HEAT)
 				shake = maxf(shake, clampf(e.r * 9.0 / maxf(20.0, e.pos.distance_to(s.pos)), 0.0, 0.7))
@@ -528,22 +546,28 @@ func _show_rocks(s: Sim) -> void:
 	var used := PackedInt32Array()
 	used.resize(_rocks.size())
 	var tails := 0
+	var steels := 0
 	for r in (s.rocks if arriving < CUT else ([] as Array[Sim.Rock])):
 		# How big it looks decides how fine it is drawn.
 		var looks := r.pos.distance_to(camera.position) / r.r
 		var set_ := (r.shape % Boulder.KINDS) * 3 + (0 if looks < 16.0 else (1 if looks < 45.0 else 2))
-		var n := used[set_]
+		var n := steels if r.kind == Sim.STEEL else used[set_]
 		# Never let a rock swallow the camera.
 		# It turns see-through as it gets close, so it never blinks out or in.
 		var clear := near_fade(r.pos.distance_to(camera.position), r.r)
 		if clear <= 0.0:
 			continue
-		if n >= 200 or hidden_by_walls(s, r):
+		if n >= (100 if r.kind == Sim.STEEL else 200) or hidden_by_walls(s, r):
 			continue
-		used[set_] = n + 1
 		# New rocks fade in at their full size. Growing would look like rushing
 		# closer, and the end of it like braking.
 		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.age >= s.time - 0.02 else 0.0))
+		if r.kind == Sim.STEEL:
+			steels += 1
+			_steel.set_instance_transform(n, Transform3D(Basis(r.axis, r.spin * s.time).scaled(Vector3.ONE * r.r), r.pos))
+			_steel.set_instance_custom_data(n, Color(r.heat, 0.0, fmod(r.id * 0.618, 1.0), seen if clear >= 1.0 else -clear))
+			continue
+		used[set_] = n + 1
 		if r.tail and tails < 48:
 			var along := Basis.looking_at(r.vel, Vector3.UP if absf(r.vel.normalized().y) < 0.99 else Vector3.RIGHT)
 			_tails.set_instance_transform(tails, Transform3D(along, r.pos).scaled_local(Vector3(r.r * 0.85, r.r * 0.85, 14.0 + r.r * 9.0)))
@@ -554,6 +578,7 @@ func _show_rocks(s: Sim) -> void:
 	for i in _rocks.size():
 		_rocks[i].visible_instance_count = used[i]
 	_tails.visible_instance_count = tails
+	_steel.visible_instance_count = steels
 
 ## 0 when the camera would be inside a rock, 1 when it is well clear of it.
 static func near_fade(far: float, r: float) -> float:

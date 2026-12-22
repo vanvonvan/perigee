@@ -169,6 +169,21 @@ def chip():
     return add(env(high(noise(r, c), 1500), lambda t: math.exp(-t * 60)), env(sweep(c, lambda t: 420 + 500 * math.exp(-t * 60)), lambda t: math.exp(-t * 45)))
 
 
+def metal(seed, base, sec, fade, bite):
+    """Something hard on steel: bent overtones that die one by one, and a click."""
+    r = random.Random(seed)
+    c = n(sec)
+    parts = [env(high(noise(r, c), 2500), lambda t: bite * math.exp(-t * 90))]
+    for k, m in enumerate((1.0, 1.52, 2.31, 2.97, 4.16, 5.43)):
+        f = base * m * r.uniform(0.985, 1.015)
+        parts.append(env(sweep(c, lambda t, f=f: f), lambda t, k=k: 0.6 / (1 + k * 0.45) * math.exp(-t * fade * (1 + k * 0.4))))
+    return env(add(*parts), lambda t: min(1, t / 0.001, (sec - t) / 0.02))
+
+
+def crash():
+    return drive(add(metal(5, 92, 1.5, 3.2, 1.2), gain(metal(6, 231, 1.5, 4.5, 0.5), 0.6), gain(boom(8, 0.3), 0.7)), 1.6)
+
+
 def engine():
     r = random.Random(3)
     c = n(2.4)
@@ -241,7 +256,7 @@ JOBS = {
     "boom_mid1": lambda: boom(3, 0.4), "boom_mid2": lambda: boom(4, 0.5),
     "boom_big": lambda: boom(6, 1.0), "boom_fuel": boom_fuel,
     "whoosh1": lambda: whoosh(1), "whoosh2": lambda: whoosh(2),
-    "hit": hit, "chip": chip, "engine": engine, "rush": rush, "alarm": alarm, "powerdown": powerdown,
+    "hit": hit, "chip": chip, "clang": lambda: metal(4, 610, 0.32, 13, 0.7), "crash": crash, "engine": engine, "rush": rush, "alarm": alarm, "powerdown": powerdown,
     "fuel": lambda: bells([523.25, 659.25, 783.99, 1046.5], 0.06, 0.45),
     "repair": lambda: bells([392.0, 587.33, 880.0], 0.09, 0.6, 0.15),
     "win": lambda: chord([110, 164.81, 220, 277.18, 329.63, 440], 5.0, 0.9),

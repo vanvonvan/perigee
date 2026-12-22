@@ -268,6 +268,11 @@ func _draw_radar(c: Vector2, r: float) -> void:
 		draw_line(c, c + Vector2(s * 0.70, -0.71 * flat) * r, Color(CYAN, 0.16), 1.0, true)
 	var inv := sim.basis().inverse()
 	for k in sim.rocks:
+		if k.kind == Sim.STEEL and not sim.inside:
+			var off := inv * (k.pos - sim.pos) / 1100.0
+			if off.length() < 1.0:
+				_blip(c, r, flat, off, Color(1, 1, 1, 0.9).lerp(RED, clampf(k.heat * 3.0, 0, 1)), 3.5 + k.heat * 3.0, 0)
+			continue
 		if k.r < 9.0 and k.heat <= 0.05 or sim.inside:
 			continue
 		var d := inv * (k.pos - sim.pos)

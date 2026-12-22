@@ -4,7 +4,7 @@ extends RefCounted
 ## player's Controls; read the state, and drain `events` for what happened.
 
 enum { FLYING, DRIFTING, ARRIVED, LOST }
-enum { ROCK, FUEL_ROCK }
+enum { ROCK, FUEL_ROCK, STEEL }
 enum { FUEL, REPAIR }
 
 const SHIP_R := 1.5          # smaller than the ship looks, so close calls are forgiven
@@ -13,6 +13,8 @@ const BOOST := 310.0
 const BRAKE := 95.0
 const FIELD_R := 700.0       # rocks live inside this distance
 const FIELD_N := 420
+const FRONTAL := 0.65        # how far off the middle of a sphere a crash is still head-on, 0-1
+const STEEL_CRASH := 9
 const SPECK := 75.0          # new rocks start this many times their size away, so they look tiny
 const WARNING := 3.6         # and at least this many seconds of flying away
 const BOLT_SPEED := 1100.0
@@ -102,7 +104,7 @@ var tunnel_hits := 0
 var doors_opened := 0
 var _way := Vector2.ZERO     # the tunnel's direction a step ago: yaw, pitch
 var _guided := false
-var crashed := -1            # the kind of gate that ended the flight
+var crashed := -1            # the kind of gate that ended the flight, or STEEL_CRASH
 
 var planet_pos: Vector3
 var planet_r := 5000.0
@@ -130,6 +132,8 @@ var _threat_in := 2.5
 var _cross_in := 4.0
 var _fuel_in := 5.0
 var _repair_in := 20.0
+var _steel_in := 900.0       # how far to fly until the next steel is put in the way
+var steels := 0
 
 func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	rng.seed = seed_value
@@ -323,7 +327,10 @@ func _move_bolts(dt: float) -> void:
 		if can != null:
 			_blow_up(can)
 			b.life = 0.0
-		if hit != null:
+		if hit != null and hit.kind == STEEL:
+			# Sparks, and nothing else.
+			events.append({t = "spark", pos = hit.pos + (b.pos - move * (1.0 - hit_at) - hit.pos).normalized() * hit.r})
+		elif hit != null:
 			_damage_rock(hit, b.pos - move * (1.0 - hit_at))
 		if hit != null or b.life <= 0.0:
 			bolts.remove_at(i)
@@ -381,7 +388,7 @@ func _move_waves(dt: float) -> void:
 		if not over() and not w.burnt_out:
 			for k in range(rocks.size() - 1, -1, -1):
 				var r := rocks[k]
-				if r.pos.distance_to(w.pos) < w.r + r.r:
+				if r.kind != STEEL and r.pos.distance_to(w.pos) < w.r + r.r:
 					w.rocks += 1
 					_destroy(r)
 			if station:
@@ -432,14 +439,14 @@ func _move_rocks(dt: float) -> void:
 		var d := r.pos - pos
 		var d2 := d.length_squared()
 		if d2 > r.reach * r.reach:
-			if r.threat or rocks.size() > FIELD_N:
+			if r.threat or r.kind == STEEL or rocks.size() > FIELD_N:
 				rocks.remove_at(i)
 			else:
 				_recycle(r)
 			i -= 1
 			continue
 		r.heat = 0.0
-		if d2 < 250000.0:
+		if d2 < 250000.0 or r.kind == STEEL:
 			var rel := r.vel - v
 			var closing := d.dot(rel) < 0.0
 			var rr := rel.length_squared()
@@ -452,7 +459,11 @@ func _move_rocks(dt: float) -> void:
 			# Where was the closest point during this step?
 			var back := clampf(d.dot(rel) / maxf(rr, 1.0), 0.0, dt)
 			var close := (d - rel * back).length() - r.r * 0.9
-			if close < SHIP_R:
+			if close < SHIP_R and r.kind == STEEL:
+				_hit_steel(r)
+				if over():
+					return
+			elif close < SHIP_R:
 				if _hit_ship(r, close):
 					rocks.remove_at(i)
 					i -= 1
@@ -463,6 +474,38 @@ func _move_rocks(dt: float) -> void:
 				_near(r, d, close - SHIP_R)
 			r.closing = closing
 		i -= 1
+
+## Steel doesn't give way. Head-on is the end; a touch on the side hurts, and the
+## ship scrapes round it. A blast that throws the ship at it does no harm.
+func _hit_steel(r: Rock) -> void:
+	var b := basis()
+	var out := (pos - r.pos).normalized()
+	var side := b.inverse() * out
+	var flat := Vector2(side.x, side.y)
+	var frontal := flat.length() < FRONTAL
+	if flat.length() < 0.15:
+		flat = Vector2(0.15 if side.x >= 0.0 else -0.15, 0.05)
+	flat = flat.normalized()
+	if frontal and calm <= 0.0:
+		hits += 1
+		hull = 0.0
+		crashed = STEEL_CRASH
+		events.append({t = "hit", pos = pos - out * SHIP_R, harm = 100.0, graze = false, side = -side.x, steel = true})
+		_lose("CRASHED INTO STEEL")
+		return
+	if safe <= 0.0 and calm <= 0.0:
+		hull = maxf(0.0, hull - 20.0)
+		hits += 1
+		safe = 0.9
+		chain = 0.0
+		events.append({t = "hit", pos = pos - out * SHIP_R, harm = 20.0, graze = true, side = -side.x, steel = true})
+		push += (b.x * flat.x + b.y * flat.y) * 45.0
+		turn += flat
+	out = (out + (b.x * flat.x + b.y * flat.y) * 0.12).normalized()
+	pos = r.pos + out * (r.r * 0.9 + SHIP_R)
+	r.closing = false
+	if hull <= 0.0:
+		_lose("CRASHED INTO STEEL")
 
 ## True if the rock broke on the ship. A glancing touch costs little.
 func _hit_ship(r: Rock, _close: float) -> bool:
@@ -744,6 +787,9 @@ func _spawn(dt: float) -> void:
 		var big := _size()
 		var at := _ahead(first_seen(big, speed), rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
 		_add_rock(at, _in_ball(10.0), big)
+	_steel_in -= dt * speed
+	if _steel_in <= 0.0:
+		_lay_steel()
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
@@ -773,6 +819,58 @@ func _spawn(dt: float) -> void:
 		if hull < 80.0:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
+
+## Steel in the way: shots do nothing to it, so whoever only flies straight and
+## shoots doesn't arrive.
+func _lay_steel() -> void:
+	var goal := planet_pos
+	if station and station.along(pos) < -Station.MOUTH:
+		goal = station.spot(-Station.MOUTH, Vector2.ZERO)
+	var way := (goal - pos).normalized()
+	if way.dot(forward()) < 0.4:
+		_steel_in = 60.0         # not on the way at all: wait
+		return
+	_steel_in = lerpf(1100.0, 620.0, progress()) * (1.0 if level == 1 else 0.8) * rng.randf_range(0.8, 1.2)
+	var right := way.cross(Vector3.UP).normalized()
+	var up := right.cross(way)
+	var k := rng.randf()
+	steels += 1
+	if steels <= 2 or k < 0.48:
+		# One, dead ahead.
+		var r := rng.randf_range(14.0, 18.0)
+		_add_steel(way, first_seen(r, speed), goal, right * rng.randf_range(-0.4, 0.4) * r + up * rng.randf_range(-0.4, 0.4) * r, r)
+	elif k < 0.70:
+		# One that rolls in from the side and is in the way just in time.
+		var r := rng.randf_range(12.0, 18.0)
+		var far := first_seen(r, speed)
+		var a := rng.randf_range(0.0, TAU)
+		var from := right * cos(a) + up * sin(a)
+		var pace := rng.randf_range(16.0, 30.0)
+		_add_steel(way, far, goal, from * pace * far / maxf(speed, CRUISE), r, -from * pace)
+	else:
+		# A wall with one hole in it, never in the middle.
+		var r := 13.0
+		var far := first_seen(r * 1.6, speed)
+		var hole := Vector2i(rng.randi_range(-1, 1), rng.randi_range(-1, 1))
+		if hole == Vector2i.ZERO:
+			hole.x = -1 if rng.randf() < 0.5 else 1
+		for x in range(-2, 3):
+			for y in range(-1, 2):
+				if Vector2i(x, y) != hole and not (absi(x) == 2 and y != 0):
+					_add_steel(way, far, goal, right * x * 43.0 + up * y * 43.0, r)
+
+func _add_steel(way: Vector3, far: float, goal: Vector3, off: Vector3, r: float, vel := Vector3.ZERO) -> void:
+	var at := pos + way * far + off
+	if goal.distance_to(pos) < far + (0.0 if goal == planet_pos else 250.0) + r or goal == planet_pos and gap() < far:
+		return
+	if station:
+		var s := station.along(at)
+		if s > -Station.MOUTH - 250.0 and s < Station.LONG + 150.0 and station.off(at).length() < 420.0:
+			return
+	var k := _add_rock(at, vel, r)
+	k.kind = STEEL
+	k.axis = (Vector3.UP + _in_ball(0.5)).normalized()
+	k.spin = 0.25
 
 func _cross(count: int) -> void:
 	var b := basis()

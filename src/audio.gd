@@ -15,7 +15,7 @@ var _rib := 0
 var _entry := 0.0            # seconds left of diving into a planet's air
 
 func _ready() -> void:
-	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
 		_s[f] = load("res://assets/sounds/%s.wav" % f)
 	for f in ["engine", "rush", "music"]:
 		var w: AudioStreamWAV = _s[f]
@@ -78,6 +78,8 @@ func show_events(s: Sim) -> void:
 				play("shot%d" % (1 + _shots % 3), 0.34, randf_range(0.94, 1.06))
 			"chip":
 				play_at("chip", e.pos, 0.8, randf_range(0.8, 1.2))
+			"spark":
+				play_at("clang", e.pos, 0.55, randf_range(0.85, 1.25))
 			"boom":
 				var pick := "boom_big" if e.r > 10.0 else ("boom_mid%d" % (randi() % 2 + 1) if e.r > 5.0 else "boom_small%d" % (randi() % 2 + 1))
 				play_at(pick, e.pos, 1.5, randf_range(0.88, 1.1))
@@ -103,6 +105,8 @@ func show_events(s: Sim) -> void:
 			"near":
 				play_at("whoosh%d" % (randi() % 2 + 1), s.pos + s.basis().x * signf(e.side) * 26.0, 1.3, clampf(1.45 - e.r * 0.05, 0.6, 1.4) * randf_range(0.93, 1.07))
 			"hit":
+				if e.get("steel", false):
+					play("crash", 0.5 if e.graze else 0.95, randf_range(0.95, 1.05))
 				play("hit", 0.6 if e.graze else 1.0, randf_range(0.92, 1.05))
 			"pickup":
 				play("fuel" if e.kind == Sim.FUEL else "repair", 0.65)

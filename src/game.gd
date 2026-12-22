@@ -24,6 +24,7 @@ var muted := false
 var invert := false
 var lesson := 0
 var lesson_age := 0.0
+var steel_told := 0.0        # seconds the warning about steel has been shown
 var steered := 0.0
 var _keys_steer := false
 var _stick := Vector2.ZERO
@@ -126,6 +127,26 @@ func _stage(what: String) -> void:
 				sim.pos = to - to.normalized() * float(_args.get("s", str(to.length())))
 			sim._face(to.normalized())
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 150.0)
+			_begin()
+		"steel":
+			# The three ways steel gets in the way: --s=0 one, 1 a rolling one, 2 a wall.
+			_hands_off = bot.skill < 0.0
+			bot.dodges = false
+			lesson = 99
+			if _hands_off:
+				bot = null
+			sim._face((sim.planet_pos - sim.pos).normalized())
+			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 200.0)
+			while sim.rocks.filter(func(r): return r.kind == Sim.STEEL).size() < [1, 1, 5][int(_args.get("s", "0"))]:
+				sim.rocks = sim.rocks.filter(func(r): return r.kind != Sim.STEEL)
+				sim.steels = 0 if int(_args.get("s", "0")) == 0 else 5
+				sim._lay_steel()
+				if int(_args.get("s", "0")) == 1 and sim.rocks[-1].vel == Vector3.ZERO:
+					sim.rocks.pop_back()
+			for r in sim.rocks:
+				if r.kind == Sim.STEEL:
+					r.pos -= (sim.planet_pos - sim.pos).normalized() * ((r.pos - sim.pos).dot((sim.planet_pos - sim.pos).normalized()) - 420.0)
+					r.age = 9.0
 			_begin()
 		"kinds":
 			# A harmless rock, one on its way here and one with fuel, close by.
@@ -460,6 +481,12 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 	if sim.station and lesson >= 3 and sim.time < 7.0:
 		hud.prompt = "THE STATION IS A FAST SHORTCUT, BUT DON'T TOUCH ITS ORANGE GATES"
 		return
+	if steel_told < 3.0:
+		for r in sim.rocks:
+			if r.kind == Sim.STEEL and r.pos.distance_to(sim.pos) < 750.0 and (r.pos - sim.pos).normalized().dot(sim.forward()) > 0.9:
+				hud.prompt = "NOTHING BREAKS STEEL: FLY AROUND IT"
+				steel_told += dt
+				return
 	match lesson:
 		0:
 			hud.prompt = "MOVE THE MOUSE TO STEER"

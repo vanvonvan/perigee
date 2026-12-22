@@ -11,6 +11,10 @@ func _initialize() -> void:
 		play_bot(float(args[1]), int(args[2]))
 		_done()
 		return
+	if args.size() == 3 and args[0] == "straight":
+		shooting_alone(int(args[1]), args[2] == "steel")
+		_done()
+		return
 	for m in get_method_list():
 		var n: String = m.name
 		if n.begins_with("test_") and call(n) != true:
@@ -33,7 +37,7 @@ func empty(seed_value := 1) -> Sim:
 	var s := Sim.new(seed_value)
 	s.rocks.clear()
 	s.refill = false
-	s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
+	s._steel_in = 1e9; s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
 	return s
 
 func has(s: Sim, t: String) -> bool:
@@ -278,7 +282,7 @@ func station_sim(s_: float, q := Vector2.ZERO) -> Sim:
 	var s := Sim.new(1, 12500.0, 2)
 	s.rocks.clear()
 	s.refill = false
-	s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
+	s._steel_in = 1e9; s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
 	s.pos = s.station.spot(s_, q)
 	s.best_gap = s.gap()
 	s.inside = s.station.holds(s.pos)
@@ -502,6 +506,76 @@ func play_bot(skill: float, level: int) -> void:
 	print("planet %d bot %.1f won %d of 10:%s" % [level, skill, won, line])
 	var want: Array = EXPECT[level][skill]
 	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])
+
+## Shots only spark on steel, and so do blasts.
+func test_steel_cannot_be_broken() -> bool:
+	var s := empty()
+	var r := rock(s, Vector3(0, 0, -160), 16.0)
+	r.kind = Sim.STEEL
+	var c := Sim.Controls.new()
+	c.fire = true
+	c.aim = r.pos
+	var sparks := 0
+	for i in 50:
+		s.step(1.0 / 60.0, c)
+		sparks += s.events.filter(func(e): return e.t == "spark").size()
+		s.events.clear()
+	ok(sparks > 3, "shots spark on it (%d)" % sparks)
+	ok(s.rocks.has(r) and r.pos == Vector3(0, 0, -160) and r.vel == Vector3.ZERO and r.flash == 0.0, "and do nothing to it")
+	ok(s.kills == 0, "nor do they count")
+	s = empty()
+	r = rock(s, Vector3(0, 0, -400), 16.0)
+	r.kind = Sim.STEEL
+	s._add_pickup(Vector3(30, 0, -400), Sim.FUEL)
+	s._blow_up(s.pickups[0])
+	run(s, Sim.Controls.new(), 0.8)
+	ok(s.rocks.has(r) and r.vel == Vector3.ZERO, "a fuel blast doesn't move it")
+	return true
+
+## Head-on into steel ends the flight, as the user asked. A touch on the side
+## costs hull, and the ship slides round it, never through it.
+func test_hitting_steel() -> bool:
+	for off: float in [0.0, 0.5, 6.0, 9.0, 13.0, 16.0]:
+		var s := empty()
+		var r := rock(s, Vector3(off, 0, -120), 18.0)
+		r.kind = Sim.STEEL
+		var least := 99.0
+		for i in 150:
+			s.step(1.0 / 60.0, Sim.Controls.new())
+			least = minf(least, s.pos.distance_to(r.pos))
+		ok(least > 15.0, "the ship stays outside (%.1f)" % least)
+		ok(s.hits == 1, "one crash, one hit (%d at %.1f)" % [s.hits, off])
+		if off < 11.0:
+			ok(s.state == Sim.LOST and s.lost_to == "CRASHED INTO STEEL", "head-on destroys the ship (%.1f)" % off)
+		else:
+			ok(s.state == Sim.FLYING and s.hull == 80.0, "a touch only hurts (%.0f at %.1f)" % [s.hull, off])
+			ok(s.pos.z < -150.0, "and gets past it (%.0f at %.1f)" % [s.pos.z, off])
+	var s := empty()
+	rock(s, Vector3(0, 0, -120), 18.0).kind = Sim.STEEL
+	s.calm = 5.0
+	run(s, Sim.Controls.new(), 3.0)
+	ok(s.state == Sim.FLYING and s.hull == 100.0 and s.pos.z < -150.0, "thrown at it by a blast, the ship survives")
+	return true
+
+## The user got to the planet by flying straight at it and shooting. A pilot who
+## does only that, and shoots very well, must lose, and because of the steel.
+func shooting_alone(level: int, steel: bool) -> void:
+	var won := 0
+	var hits := 0
+	for i in 10:
+		var s := Sim.new(300 + i, 12500.0, level)
+		if not steel:
+			s._steel_in = 1e9
+		var bot := Bot.new(1.0, i)
+		bot.dodges = false
+		finish(s, bot)
+		won += int(s.state == Sim.ARRIVED)
+		hits += s.hits
+	print("no input but straight on and shooting, planet %d, %s steel: won %d of 10, %.1f hits a flight" % [level, "with" if steel else "without", won, hits / 10.0])
+	if steel:
+		ok(won <= 1, "planet %d: shooting without dodging mustn't win (%d of 10)" % [level, won])
+	else:
+		ok(won >= 6, "planet %d: this pilot is good enough to prove something (%d of 10)" % [level, won])
 
 ## The user saw huge rocks appear from nowhere. A new one ahead must be a speck,
 ## with time left to dodge it, however fast the ship goes.

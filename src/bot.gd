@@ -4,6 +4,7 @@ extends RefCounted
 ## off. `skill` runs from 0 (slow and clumsy) to 1 (sharp).
 
 var skill: float
+var dodges := true          # false: only flies at its goal, and shoots very well
 var rng := RandomNumberGenerator.new()
 var _controls := Sim.Controls.new()
 var _next: Array = []       # decisions made, not yet carried out: [when, controls]
@@ -17,6 +18,8 @@ func _init(level: float, seed_value := 1) -> void:
 	rng.seed = seed_value
 
 func play(s: Sim, dt: float) -> Sim.Controls:
+	if not dodges and not s.inside:
+		return _gunner(s)
 	_think -= dt
 	if _think <= 0.0:
 		_think = lerpf(0.34, 0.09, skill)
@@ -26,6 +29,21 @@ func play(s: Sim, dt: float) -> Sim.Controls:
 	while _next.size() > 1 and _next[1][0] <= s.time:
 		_next.pop_front()
 	return _next[0][1] if _next[0][0] <= s.time else _idle
+
+## Never swerves, but hits whatever is about to hit it, at once and exactly.
+func _gunner(s: Sim) -> Sim.Controls:
+	_controls = Sim.Controls.new()
+	_decide(s)
+	_controls.fire = false
+	var first: Sim.Rock = null
+	for r in s.rocks:
+		if r.heat > 0.0 and (first == null or r.heat > first.heat):
+			first = r
+	if first != null:
+		var t := first.pos.distance_to(s.pos) / Sim.BOLT_SPEED
+		_controls.aim = first.pos + first.vel * t
+		_controls.fire = true
+	return _controls
 
 func _decide(s: Sim) -> void:
 	var b := s.basis()
@@ -50,12 +68,19 @@ func _decide(s: Sim) -> void:
 		if need and d.normalized().dot(-b.z) > 0.5 and d.length() < best:
 			best = d.length()
 			goal = p.pos
+	if dodges:
+		goal = _round_steel(s, goal)
 	var want := _toward(b, goal - s.pos)
 	# Swerve from the most urgent rock, and shoot it.
 	var danger: Sim.Rock = null
+	var worst := 0.0
 	for r in s.rocks:
-		if r.heat > lerpf(0.45, 0.12, skill) and (danger == null or r.heat > danger.heat):
+		# Steel comes first: it kills, and it can't be shot.
+		var steel := r.kind == Sim.STEEL
+		var urgent := r.heat + (1.0 if steel else 0.0)
+		if dodges and r.heat > (lerpf(0.2, 0.05, skill) if steel else lerpf(0.45, 0.12, skill)) and (danger == null or urgent > worst):
 			danger = r
+			worst = urgent
 	_controls.fire = false
 	if danger != null:
 		var rel := danger.vel - s.velocity()
@@ -66,11 +91,12 @@ func _decide(s: Sim) -> void:
 		if away.length() < 0.3:
 			away = Vector2(1, 0.4)
 		want = away.normalized()
-		_aim_at(s, danger)
+		if danger.kind != Sim.STEEL:
+			_aim_at(s, danger)
 	else:
 		for r in s.rocks:
 			var d := r.pos - s.pos
-			if d.length() < 260.0 and d.normalized().dot(-b.z) > 0.97:
+			if r.kind != Sim.STEEL and d.length() < 260.0 and d.normalized().dot(-b.z) > 0.97:
 				_aim_at(s, r)
 				break
 	_controls.stick = want
@@ -111,6 +137,41 @@ func _tunnel(s: Sim) -> void:
 			goal += _slip
 	var want := ((goal - q) * lerpf(1.7, 2.6, skill)).limit_length(80.0)
 	_controls.stick = ((want - drift) / 110.0).limit_length(1.0)
+
+## Where to fly so that no steel is in the way: the clear spot nearest to the
+## straight line, as seen at the distance of the first sphere in the way.
+func _round_steel(s: Sim, goal: Vector3) -> Vector3:
+	var way := (goal - s.pos).normalized()
+	var room := lerpf(9.0, 13.0, skill)
+	var near: Array[Sim.Rock] = []
+	var first: Sim.Rock = null
+	for r in s.rocks:
+		if r.kind != Sim.STEEL:
+			continue
+		var d := r.pos - s.pos
+		var along := d.dot(way)
+		if along < -5.0 or along > lerpf(330.0, 520.0, skill) or along > s.pos.distance_to(goal):
+			continue
+		near.append(r)
+		var when := along / s.speed
+		if (d + r.vel * when - way * along).length() < r.r + room and (first == null or along < (first.pos - s.pos).dot(way)):
+			first = r
+	if first == null:
+		return goal
+	var far := maxf(30.0, (first.pos - s.pos).dot(way))
+	var right := way.cross(Vector3.UP).normalized()
+	var up := right.cross(way)
+	var best := goal
+	var least := 1e9
+	for i in 48:
+		var at := s.pos + way * far + (right * cos(i * 2.4) + up * sin(i * 2.4)) * 120.0 * sqrt((i + 1) / 48.0)
+		var cost := at.distance_to(s.pos + s.forward() * far)
+		for r in near:
+			cost += maxf(0.0, r.r + room + 2.0 - at.distance_to(r.pos + r.vel * far / s.speed)) * 25.0
+		if cost < least:
+			least = cost
+			best = at
+	return best
 
 func _aim_at(s: Sim, r: Sim.Rock) -> void:
 	var dist := r.pos.distance_to(s.pos)
