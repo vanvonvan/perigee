@@ -9,12 +9,12 @@ pids=""
 part() { name=$1; shift; godot --headless --path . --script res://tests/run.gd -- "$@" >"$out/$name.log" 2>&1 & pids="$pids $!"; }
 part rules rules
 godot --headless --path . --script res://tests/play.gd >"$out/play.log" 2>&1 & pids="$pids $!"
-for level in 1 2; do for skill in 0.0 0.5 1.0; do part "bot-$level-$skill" bots $skill $level; done; done
-for level in 1 2; do for with in steel nosteel; do part "straight-$level-$with" straight $level $with; done; done
+for level in 1 2 3; do for skill in 0.0 0.5 1.0; do part "bot-$level-$skill" bots $skill $level; done; done
+for level in 1 2 3; do for with in steel nosteel; do part "straight-$level-$with" straight $level $with; done; done
 bad=0
 for p in $pids; do wait "$p" || bad=1; done
 grep -hE "^(Results|FAIL|planet|no input)" "$out"/*.log
 if grep -hE "SCRIPT ERROR|SHADER ERROR|Parse Error" -A3 "$out"/*.log; then bad=1; fi
-[ "$(grep -lE '^Results: [1-9][0-9]* passed, 0 failed' "$out"/*.log | wc -l)" -eq 12 ] || bad=1
+[ "$(grep -lE '^Results: [1-9][0-9]* passed, 0 failed' "$out"/*.log | wc -l)" -eq 17 ] || bad=1
 [ $bad = 0 ] && echo "All tests passed." || echo "TESTS FAILED (logs in $out)"
 exit $bad

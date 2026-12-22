@@ -60,6 +60,8 @@ func play() -> void:
 	ok(game.flight == 1 and game.sim.station == null, "1 picks the first planet")
 	await key(KEY_2)
 	ok(game.flight == 2, "2 picks the station")
+	await mouse(game.hud.flight_box(3).get_center())
+	ok(game.flight == 3 and game.sim.level == 3, "pointing at the third planet picks it")
 	await mouse(game.hud.flight_box(1).get_center())
 	ok(game.flight == 1, "pointing at the first planet picks it")
 	await button(MOUSE_BUTTON_LEFT, true)

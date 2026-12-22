@@ -18,7 +18,7 @@ var freeze := 0.0
 var hurt := 0.0
 var hurt_side := 0.0
 var end_age := 0.0
-var best := {1: 0, 2: 0}
+var best := {1: 0, 2: 0, 3: 0}
 var flight := 1
 var muted := false
 var invert := false
@@ -156,6 +156,21 @@ func _stage(what: String) -> void:
 				sim._add_pickup(sim.pos + can, Sim.FUEL)
 				sim._blow_up(sim.pickups[-1])
 			_begin()
+		"swarm":
+			# The swarm on Bronte's way (--flight=3), close by.
+			lesson = 99
+			_hands_off = bot.skill < 0.0
+			if _hands_off:
+				bot = null
+			sim._face((sim.planet_pos - sim.pos).normalized())
+			var had := sim.rocks.size()
+			sim._lay_swarm()
+			var way := (sim.planet_pos - sim.pos).normalized()
+			for r in sim.rocks.slice(had):
+				r.pos -= way * 800.0
+				r.age = 9.0
+			sim.pickups[-1].pos -= way * 800.0
+			_begin()
 		"kinds":
 			# A harmless rock, one on its way here and one with fuel, close by.
 			bot = null
@@ -281,7 +296,7 @@ func _notification(what: int) -> void:
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
 		if screen == "title":
-			for k: int in [1, 2]:
+			for k: int in best:
 				if hud.flight_box(k).has_point((e as InputEventMouseMotion).position):
 					_pick(k)
 		if screen == "play" and bot == null:
@@ -305,13 +320,13 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				go = true
-			KEY_1, KEY_LEFT:
+			KEY_1, KEY_2, KEY_3:
 				if screen == "title":
-					_pick(1)
+					_pick((e as InputEventKey).physical_keycode - KEY_0)
 				return
-			KEY_2, KEY_RIGHT:
+			KEY_LEFT, KEY_RIGHT:
 				if screen == "title":
-					_pick(2)
+					_pick(clampi(flight + (1 if (e as InputEventKey).physical_keycode == KEY_RIGHT else -1), 1, best.size()))
 				return
 			KEY_ESCAPE:
 				if screen == "end":
@@ -470,8 +485,8 @@ func _finish() -> void:
 	screen = "end"
 	hud.new_best = int(sim.score) > best[flight]
 	best[flight] = maxi(best[flight], int(sim.score))
-	if sim.state == Sim.ARRIVED and flight == 1:
-		flight = 2       # the next click flies on
+	if sim.state == Sim.ARRIVED and best.has(flight + 1):
+		flight += 1       # the next click flies on
 	_save()
 
 ## One thing at a time, and only until the player has done it.
@@ -488,6 +503,9 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 				return
 	if sim.station and lesson >= 3 and sim.time < 7.0:
 		hud.prompt = "THE STATION IS A FAST SHORTCUT, BUT DON'T TOUCH ITS ORANGE GATES"
+		return
+	if sim.level == 3 and lesson >= 3 and sim.time < 6.0:
+		hud.prompt = "BIG ROCKS BREAK INTO PIECES HERE: SHOOT THEM EARLY"
 		return
 	if steel_told < 3.0:
 		for r in sim.rocks:

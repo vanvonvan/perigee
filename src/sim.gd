@@ -33,6 +33,7 @@ const CAN_SAFE := 1.5         # seconds a new can can't be shot, so that a fuel 
 const GUIDE := 2.0            # how strongly the tunnel turns the nose along itself
 const TUNNEL := 195.0         # the station carries the ship along, faster and for free
 const MAX_PITCH := 1.35
+const SPLITS := 6.5           # on Bronte, rocks at least this big break into three
 const JOLT := 190.0            # how fast a fuel blast throws a sphere of steel, right beside it
 const UNITS_PER_MILE := 10.0
 
@@ -54,6 +55,7 @@ class Rock:
 	var axis: Vector3
 	var spin: float
 	var turned := 0.0        # how far steel has spun; its spin can change
+	var piece := false       # broke off a bigger rock
 	var loose := false       # steel that a blast has thrown
 	var age := 0.0
 	var heat := 0.0          # 0..1, how soon it will hit the ship
@@ -104,6 +106,9 @@ var braking := false
 
 var refill := true           # tests of single things turn this off
 var level := 1
+var field_n := FIELD_N
+var swarms := 0
+var _swarm_in := 500.0       # units of flight until the next swarm
 var station: Station         # null when the flight has none
 var inside := false          # in the station's tunnel
 var tunnel_hits := 0
@@ -144,6 +149,8 @@ var steels := 0
 func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	rng.seed = seed_value
 	level = level_
+	if level == 3:
+		field_n = 560
 	# The planet is off to one side, so that finding it is the first thing to do.
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
 	planet_pos = Vector3(side * 0.42, 0.10, -1.0).normalized() * (distance + planet_r)
@@ -152,7 +159,7 @@ func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	if level == 2:
 		var way := planet_pos.normalized()
 		station = Station.new(way * 3400.0, way)
-	for i in FIELD_N:
+	for i in field_n:
 		var p := _in_ball(FIELD_R)
 		if p.length() > 130.0:
 			_add_rock(p, _in_ball(9.0), _size())
@@ -350,7 +357,7 @@ func _damage_rock(r: Rock, at: Vector3) -> void:
 		return
 	_destroy(r)
 
-func _destroy(r: Rock) -> void:
+func _destroy(r: Rock, splits := true) -> void:
 	kills += 1
 	chain += 1.0
 	var worth := int((20 if r.r < 5.0 else (50 if r.r < 10.0 else 120)) * multiplier())
@@ -358,8 +365,22 @@ func _destroy(r: Rock) -> void:
 	events.append({t = "boom", pos = r.pos, r = r.r, vel = r.vel, kind = r.kind, points = worth})
 	if r.kind == FUEL_ROCK:
 		_add_pickup(r.pos, FUEL)
+	elif splits and level == 3 and r.r >= SPLITS:
+		_split(r)
 	r.dead = true
 	rocks.erase(r)
+
+## Three pieces fly apart, across the line of fire: shot from afar they spread
+## out of the way, shot late they are all round the ship. Fire leaves none.
+func _split(r: Rock) -> void:
+	var way := (r.pos - pos).normalized()
+	var side := way.cross(basis().y).normalized()
+	var turn_ := rng.randf_range(0.0, TAU)
+	for i in 3:
+		var out := side.rotated(way, turn_ + i * TAU / 3.0)
+		var k := _add_rock(r.pos + out * r.r * 0.6, r.vel * 0.5 + out * rng.randf_range(24.0, 42.0) + way * rng.randf_range(0.0, 14.0), r.r * rng.randf_range(0.5, 0.6))
+		k.kind = ROCK
+		k.piece = true
 
 ## A can that is already on its way to the ship can't be shot: the same hand
 ## steers and aims, so flying at fuel would destroy it.
@@ -398,7 +419,7 @@ func _move_waves(dt: float) -> void:
 				var r := rocks[k]
 				if r.kind != STEEL and r.pos.distance_to(w.pos) < w.r + r.r:
 					w.rocks += 1
-					_destroy(r)
+					_destroy(r, false)
 			if station:
 				for g in station.gates:
 					if g.kind == Station.DOOR and not g.open and station.gate_spot(g).distance_to(w.pos) < w.r:
@@ -499,7 +520,7 @@ func _move_rocks(dt: float) -> void:
 		var d := r.pos - pos
 		var d2 := d.length_squared()
 		if d2 > r.reach * r.reach:
-			if r.threat or r.kind == STEEL or rocks.size() > FIELD_N:
+			if r.threat or r.kind == STEEL or rocks.size() > field_n:
 				rocks.remove_at(i)
 			else:
 				_recycle(r)
@@ -836,24 +857,28 @@ func _spawn(dt: float) -> void:
 	if inside:
 		_stock_station()
 		return
-	while refill and rocks.size() < FIELD_N - 60:      # the station used some up
+	while refill and rocks.size() < field_n - 60:      # the station used some up
 		var lost := _add_rock(pos, _in_ball(9.0), _size())
 		_recycle(lost)
 	var p := progress()
 	# Rocks close to the way ahead: these make the flying.
 	_path_in -= dt * speed / CRUISE
 	if _path_in <= 0.0:
-		_path_in = lerpf(0.42, 0.24, p)
+		_path_in = lerpf(0.42, 0.24, p) * (0.65 if level == 3 else 1.0)
 		var big := _size()
 		var at := _ahead(first_seen(big, speed), rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
 		_add_rock(at, _in_ball(10.0), big)
+	if level == 3:
+		_swarm_in -= dt * speed
+		if _swarm_in <= 0.0:
+			_lay_swarm()
 	_steel_in -= dt * speed
 	if _steel_in <= 0.0:
 		_lay_steel()
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
-		_threat_in = lerpf(1.35, 0.5, p) * rng.randf_range(0.8, 1.2)
+		_threat_in = lerpf(1.35, 0.5, p) * (0.7 if level == 3 else 1.0) * rng.randf_range(0.8, 1.2)
 		var pace := rng.randf_range(50.0, 110.0)
 		var big := rng.randf_range(3.5, 8.0)
 		var far := first_seen(big, speed + pace * 0.5)
@@ -869,16 +894,39 @@ func _spawn(dt: float) -> void:
 		_cross(5 + rng.randi() % 4 if rng.randf() < 0.22 else 1)
 	_fuel_in -= dt
 	if _fuel_in <= 0.0:
-		_fuel_in = 16.0
+		_fuel_in = 34.0 if level == 3 else 16.0      # on Bronte it is in the swarms
 		var a := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(40.0, 130.0)
 		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)
 	_repair_in -= dt
 	if _repair_in <= 0.0:
-		_repair_in = 14.0
+		_repair_in = 24.0 if level == 3 else 14.0
 		if hull < 80.0:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
+
+## A thick swarm on the way to the planet: go round it, or through it for the
+## fuel in the middle, or shoot the fuel and blow the swarm up.
+func _lay_swarm() -> void:
+	var way := (planet_pos - pos).normalized()
+	if way.dot(forward()) < 0.4:
+		_swarm_in = 60.0
+		return
+	_swarm_in = lerpf(1400.0, 900.0, progress()) * rng.randf_range(0.85, 1.15)
+	var wide := 90.0
+	var far := first_seen(15.0, speed) + wide
+	if gap() < far:
+		return
+	swarms += 1
+	var at := pos + way * far + _in_ball(35.0)
+	var drift := _in_ball(6.0)
+	for i in 58:
+		var big := rng.randf_range(11.0, 15.0) if i < 5 else rng.randf_range(2.8, 7.0)
+		var off := _in_ball(wide)
+		if off.length() < 24.0:
+			off = off.normalized() * 24.0       # room for the can
+		_add_rock(at + off, drift + _in_ball(3.0), big)
+	_add_pickup(at, FUEL)
 
 ## Steel in the way: shots do nothing to it, so whoever only flies straight and
 ## shoots doesn't arrive.
@@ -890,7 +938,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * (1.0 if level == 1 else 0.8) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05][mini(level, 3) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()

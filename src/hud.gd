@@ -341,12 +341,12 @@ func _draw_title() -> void:
 	_text(Vector2(mid, size.y * 0.27), "PERIGEE", 150, PALE, 0)
 	_text(Vector2(mid, size.y * 0.27 + 52), "You can't stop. Reach the planet.", 30, CYAN, 0, _plain)
 	_text(Vector2(mid, size.y * 0.27 + 118), "CLICK TO FLY", 38, Color(GOLD, 0.75 + 0.25 * sin(_t * 4.0)), 0)
-	for k: int in [1, 2]:
+	for k: int in best:
 		var box := flight_box(k)
 		var on := k == flight
 		draw_rect(box, Color(0.02, 0.05, 0.11, 0.9 if on else 0.75))
 		draw_rect(box, Color(CYAN if on else PALE, 1.0 if on else 0.25), false, 2.0)
-		_text(box.position + Vector2(box.size.x * 0.5, 32), ["FIRST PLANET", "THE STATION"][k - 1], 24, PALE if on else Color(PALE, 0.75), 0)
+		_text(box.position + Vector2(box.size.x * 0.5, 32), "%d  %s" % [k, Worlds.of(k).name], 24, PALE if on else Color(PALE, 0.75), 0)
 		_text(box.position + Vector2(box.size.x * 0.5, 58), "BEST  %s" % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.7), 0, _plain)
 	draw_rect(Rect2(0, size.y - 104, size.x, 104), Color(0.01, 0.02, 0.05, 0.6))
 	var cells := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON", "boost"], ["SPACE", "slow down"], ["ESC", "pause"]]
@@ -357,7 +357,7 @@ func _draw_title() -> void:
 	_options(size.y - 16)
 
 func flight_box(k: int) -> Rect2:
-	return Rect2(size.x * 0.5 + (-270.0 if k == 1 else 10.0), size.y * 0.27 + 140.0, 260.0, 72.0)
+	return Rect2(size.x * 0.5 + (k - (best.size() + 1) * 0.5) * 280.0 - 130.0, size.y * 0.27 + 140.0, 260.0, 72.0)
 
 func _options(y: float) -> void:
 	_text(Vector2(size.x * 0.5, y), "M  sound %s        I  up and down %s        F  full screen        Q  quit" % ["off" if muted else "on", "swapped" if invert else "normal"], 17, Color(PALE, 0.65), 0, _plain)

@@ -492,7 +492,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -507,7 +507,41 @@ func play_bot(skill: float, level: int) -> void:
 	var want: Array = EXPECT[level][skill]
 	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])
 
-## Shots only spark on steel, and so do blasts.
+func test_big_rocks_split_on_bronte() -> bool:
+	for level in [1, 3]:
+		var s := empty()
+		s.level = level
+		s._destroy(rock(s, Vector3(0, 0, -400), 14.0))
+		ok(s.rocks.size() == (3 if level == 3 else 0), "planet %d: %d pieces" % [level, s.rocks.size()])
+	var s := empty()
+	s.level = 3
+	s._destroy(rock(s, Vector3(0, 0, -400), 14.0))
+	for r in s.rocks:
+		ok(r.r < 14.0 * 0.61 and r.piece, "pieces are smaller")
+		ok(Vector2(r.vel.x, r.vel.y).length() > 20.0 and r.vel.z <= 0.01, "and fly aside, not at the ship")
+	var n := 0
+	while not s.rocks.is_empty() and n < 200:
+		n += 1
+		s._destroy(s.rocks[0])
+	ok(n >= 3 and n < 40, "shooting on, it ends (%d)" % n)
+	rock(s, Vector3(0, 0, -400), 14.0)
+	s._add_pickup(Vector3(30, 0, -400), Sim.FUEL)
+	s._blow_up(s.pickups[0])
+	run(s, Sim.Controls.new(), 0.6)
+	ok(s.rocks.is_empty(), "fire leaves no pieces")
+	return true
+
+func test_swarm_has_fuel_that_blows_it_up() -> bool:
+	var s := empty()
+	s.level = 3
+	s._lay_swarm()
+	ok(s.rocks.size() > 50 and s.pickups.size() == 1, "a swarm and a can")
+	s._blow_up(s.pickups[0])
+	run(s, Sim.Controls.new(), 0.6)
+	ok(s.rocks.size() < 6, "the can clears it (%d left)" % s.rocks.size())
+	return true
+
+## Shots only spark on steel.
 func test_steel_cannot_be_broken() -> bool:
 	var s := empty()
 	var r := rock(s, Vector3(0, 0, -160), 16.0)
@@ -671,8 +705,8 @@ func shooting_alone(level: int, steel: bool) -> void:
 ## The user saw huge rocks appear from nowhere. A new one ahead must be a speck,
 ## with time left to dodge it, however fast the ship goes.
 func test_no_sudden_rocks() -> bool:
-	for mode: String in ["cruise", "boost", "brake"]:
-		var s := Sim.new(31)
+	for mode: String in ["cruise", "boost", "brake", "bronte"]:
+		var s := Sim.new(31, 12500.0, 3 if mode == "bronte" else 1)
 		var bot := Bot.new(0.8)
 		var widest := 0.0
 		var soonest := 99.0
@@ -687,7 +721,7 @@ func test_no_sudden_rocks() -> bool:
 			s.events.clear()
 			for r in s.rocks:
 				var d := r.pos - s.pos
-				if r.age > 0.017 or s.time < 0.1 or d.dot(s.forward()) < 0.75 * d.length():
+				if r.piece or r.age > 0.017 or s.time < 0.1 or d.dot(s.forward()) < 0.75 * d.length():
 					continue
 				born += 1
 				widest = maxf(widest, rad_to_deg(2.0 * atan(r.r * 1.12 / d.length())))

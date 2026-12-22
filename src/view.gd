@@ -561,7 +561,7 @@ func _show_rocks(s: Sim) -> void:
 			continue
 		# New rocks fade in at their full size. Growing would look like rushing
 		# closer, and the end of it like braking.
-		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.age >= s.time - 0.02 else 0.0))
+		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.piece or r.age >= s.time - 0.02 else 0.0))
 		if r.kind == Sim.STEEL:
 			steels += 1
 			_steel.set_instance_transform(n, Transform3D(Basis(r.axis, r.turned).scaled(Vector3.ONE * r.r), r.pos))
