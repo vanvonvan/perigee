@@ -29,5 +29,7 @@ void fragment() {
 	vec3 warm = mix(air, vec3(1.0, 0.42, 0.14), edge * exp(-low / 0.010) * 0.8);
 	float body = exp(-low / (0.013 * (0.6 + 0.4 * thick))) * 1.1 + exp(-low / 0.035) * 0.16;
 	float shell = 1.0 - smoothstep(0.075, 0.098, low);
+	// From down in the air it would fill the sky: thinner there.
+	body *= mix(0.62, 1.0, smoothstep(0.01, 0.08, length(eye) - 1.0));
 	ALBEDO = warm * body * shell * thick * lit * (1.0 + pow(toward, 24.0) * 2.0);
 }

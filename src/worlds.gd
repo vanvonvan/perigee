@@ -23,9 +23,12 @@ class World:
 
 static func of(level: int) -> World:
 	var w := _look(level)
+	if w.kind == OCEAN:
+		w.turn = 4.2             # along a green coast
+		w.tip = 4.2
 	if w.kind == LAVA:
-		w.turn = 3.0
-		w.tip = 2.0
+		w.turn = 1.0
+		w.tip = 1.0
 	return w
 
 static func _look(level: int) -> World:

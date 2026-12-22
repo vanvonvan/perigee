@@ -25,35 +25,45 @@ varying vec3 eye;
 
 // One layer of noise about 0; layers too fine for the screen fade out.
 float layer(vec3 p, float f, float px) {
+	if (px * f > 0.035) return 0.0;
 	// Rounded steps between the texels, or slopes would show the grid.
 	vec3 q = p * f * 64.0 + 0.5, i = floor(q), k = q - i;
 	q = (i + mix(k, k * k * (3.0 - 2.0 * k), 0.8) - 0.5) / 64.0;
 	return (texture(noise_map, q).r - 0.5) * (1.0 - smoothstep(0.012, 0.035, px * f));
 }
-float land(vec3 p, float px) {
-	p += vec3(layer(p + 0.3, 0.9, px), layer(p + 0.7, 0.8, px), layer(p + 0.1, 0.7, px)) * 0.16;
-	return 0.5 + layer(p, 0.36, px) * 0.95 + layer(p, 1.15, px) * 0.42 + layer(p, 3.7, px) * 0.17 + layer(p, 11.0, px) * 0.075 + layer(p, 33.0, px) * 0.032;
+// The bending of coasts and of veins hardly changes from one point to the next,
+// so it is worked out once for each pixel and handed on.
+vec3 land_bend(vec3 p, float px) {
+	return vec3(layer(p + 0.3, 0.9, px), layer(p + 0.7, 0.8, px), layer(p + 0.1, 0.7, px)) * 0.16;
+}
+vec3 vein_bend(vec3 p, float px) {
+	return vec3(layer(p + 0.5, 2.6, px), layer(p + 0.2, 2.3, px), layer(p, 2.1, px)) * 0.10;
+}
+float land(vec3 p, vec3 bend, float px) {
+	p += bend;
+	return 0.5 + layer(p, 0.36, px) * 0.95 + layer(p, 1.15, px) * 0.42 + layer(p, 3.7, px) * 0.17 + layer(p, 11.0, px) * 0.075 + layer(p, 33.0, px) * 0.032 + layer(p, 97.0, px) * 0.013;
 }
 // Thin lines that branch: canyons, cracks, lava.
-float veins(vec3 p, float px) {
-	vec3 q = p + vec3(layer(p + 0.5, 2.6, px), layer(p + 0.2, 2.3, px), layer(p, 2.1, px)) * 0.10;
+float veins(vec3 p, vec3 bend, float px) {
+	vec3 q = p + bend;
 	float big = 1.0 - smoothstep(0.0, 0.060 + px * 3.0, abs(layer(q, 0.75, px)));
 	float small = 1.0 - smoothstep(0.0, 0.055 + px * 9.0, abs(layer(q + 0.4, 2.2, px)));
 	return max(big, small * 0.6);
 }
-float height(vec3 p, float px) {
-	float h = land(p, px);
+float height(vec3 p, vec3 lb, vec3 vb, float px) {
+	float h = land(p, lb, px);
 	if (kind == 0) return max(h, 0.52);
-	if (kind == 1) return h - 0.10 * veins(p, px) + 0.012 * sin(h * 95.0);
-	if (kind == 3) return h * 0.35 - 0.09 * veins(p, px);
-	return h * 0.8 - 0.12 * veins(p, px);
+	if (kind == 1) return h - 0.10 * veins(p, vb, px) + 0.012 * sin(h * 95.0);
+	if (kind == 3) return h * 0.35 - 0.09 * veins(p, vb, px);
+	return h * 0.8 - 0.12 * veins(p, vb, px);
 }
-float cover(vec3 p, float px) {
+float cover(vec3 p, float px, bool rough) {
 	float s = turned;
 	p = vec3(p.x * cos(s) - p.z * sin(s), p.y, p.x * sin(s) + p.z * cos(s));
 	vec3 q = p * vec3(1.0, 1.5, 1.0);
 	q += vec3(layer(q, 0.8, px), layer(q + 0.4, 0.9, px), layer(q + 0.8, 0.7, px)) * 0.26;
-	return 0.5 + layer(q, 0.55, px) * 0.75 + layer(q, 1.9, px) * 0.45 + layer(q, 6.1, px) * 0.24 + layer(q, 19.0, px) * 0.13 + layer(q, 55.0, px) * 0.06;
+	if (rough) return 0.5 + layer(q, 0.55, px) * 0.75 + layer(q, 1.9, px) * 0.45 + layer(q, 6.1, px) * 0.24;
+	return 0.5 + layer(q, 0.55, px) * 0.75 + layer(q, 1.9, px) * 0.45 + layer(q, 6.1, px) * 0.24 + layer(q, 19.0, px) * 0.13 + layer(q, 55.0, px) * 0.06 + layer(q, 160.0, px) * 0.03;
 }
 
 void vertex() {
@@ -109,11 +119,18 @@ void fragment() {
 			glow += d * step(0.97, beat) * near_it * near_it * smoothstep(0.35, 0.8, 0.5 + fine) * (0.25 + night) * 1.6;
 		}
 	} else {
-		float h = height(n, px);
-		float e = max(px * 1.6, 0.0016);
+		vec3 lb = land_bend(n, px);
+		vec3 vb = kind == 0 ? vec3(0.0) : vein_bend(n, px);
+		float h = height(n, lb, vb, px);
+		float e = max(px * 1.6, 0.0007);
 		float steep = kind == 3 ? 0.085 : (kind == 1 ? 0.09 : 0.13);
-		bump = normalize(n - (t1 * (height(normalize(n + t1 * e), px) - h) + t2 * (height(normalize(n + t2 * e), px) - h)) / e * steep);
-		float v = kind == 0 ? 0.0 : veins(n, px);
+		// Down low, under a low sun, full relief would be all black shadow.
+		steep *= mix(0.35, 1.0, smoothstep(0.02, 0.4, length(eye) - 1.0));
+		// No slopes to work out in the dark or on open sea.
+		if (day > -0.18 && !(kind == 0 && h < 0.5201)) {
+			bump = normalize(n - (t1 * (height(normalize(n + t1 * e), lb, vb, px) - h) + t2 * (height(normalize(n + t2 * e), lb, vb, px) - h)) / e * steep);
+		}
+		float v = kind == 0 ? 0.0 : veins(n, vb, px);
 		float rough = layer(n, 21.0, px);
 		if (kind == 0) {
 			float dry = smoothstep(0.525, 0.532, h);
@@ -126,10 +143,10 @@ void fragment() {
 			paint = mix(paint, vec3(0.80, 0.87, 0.94), cap);
 			shine = (1.0 - dry) * (1.0 - cap);
 			// Towns, where the land is low.
-			vec2 g = vec2(atan(n.z, n.x) * 900.0, n.y * 900.0);
+			vec2 g = vec2(atan(n.z, n.x) * 2200.0, n.y * 2200.0);
 			float town = smoothstep(0.02, 0.22, layer(n + 0.3, 2.6, px)) * smoothstep(0.0, 0.18, layer(n, 13.0, px) + 0.05);
 			float dots = fract(sin(dot(floor(g), vec2(12.99, 78.23))) * 43758.5);
-			float lamp = mix(0.05 + 1.1 * smoothstep(0.02, 0.22, layer(n, 27.0, px) + layer(n, 60.0, px)), smoothstep(0.55, 1.0, dots) * smoothstep(0.6, 0.1, length(fract(g) - 0.5)) * 2.6, 1.0 - smoothstep(0.0004, 0.0012, px));
+			float lamp = mix(0.05 + 1.1 * smoothstep(0.02, 0.22, layer(n, 27.0, px) + layer(n, 60.0, px)), smoothstep(0.55, 1.0, dots) * smoothstep(0.6, 0.1, length(fract(g) - 0.5)) * 2.6, 1.0 - smoothstep(0.00016, 0.0005, px));
 			glow += vec3(1.0, 0.66, 0.28) * town * lamp * dry * (1.0 - cap) * night * 1.5;
 		} else if (kind == 1) {
 			paint = mix(a, b, smoothstep(0.25, 0.50, h + rough * 0.25));
@@ -145,7 +162,7 @@ void fragment() {
 		} else {
 			paint = mix(a, b, smoothstep(0.30, 0.65, h + rough * 0.4));
 			float flow = v * smoothstep(0.02, 0.22, layer(n + 0.2, 0.9, px));
-			float lake = smoothstep(0.24, 0.17, land(n, px));
+			float lake = smoothstep(0.24, 0.17, land(n, lb, px));
 			float hot = max(flow, lake) * (0.75 + 0.25 * sin(TIME * 0.8 + layer(n, 5.0, px) * 20.0));
 			glow += mix(c, d * 1.6, smoothstep(0.55, 1.0, hot)) * hot * hot * 2.4;
 		}
@@ -164,8 +181,8 @@ void fragment() {
 	}
 	if (clouds > 0.0) {
 		float from = mix(0.80, 0.42, clouds);
-		float over = smoothstep(from, from + 0.34, cover(n, px));
-		float shade = smoothstep(from, from + 0.34, cover(normalize(n + s * 0.014), px));
+		float over = smoothstep(from, from + 0.34, cover(n, px, false));
+		float shade = day > -0.14 ? smoothstep(from, from + 0.34, cover(normalize(n + s * 0.014), px, true)) : 0.0;
 		color *= 1.0 - 0.55 * shade * (1.0 - over) * lit;
 		vec3 tops = (kind == 0 ? vec3(0.92, 0.95, 1.0) : mix(d, vec3(1.0), 0.15)) * (light * (1.0 - 0.45 * shade * over) + air * 0.015);
 		color = mix(color, tops, over * (kind == 0 ? 0.94 : 0.70));

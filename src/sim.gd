@@ -102,7 +102,7 @@ var _guided := false
 var crashed := -1            # the kind of gate that ended the flight
 
 var planet_pos: Vector3
-var planet_r := 2300.0
+var planet_r := 5000.0
 var start_gap: float
 var best_gap: float
 

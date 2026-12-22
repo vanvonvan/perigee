@@ -114,7 +114,7 @@ func _ready() -> void:
 		_blasts.append(b)
 		add_child(b)
 	add_child(camera)
-	camera.far = 24000.0
+	camera.far = 34000.0
 	camera.near = 0.3
 	camera.current = true
 
@@ -176,8 +176,8 @@ func _make_space() -> void:
 	# The planet, its air and its rings.
 	add_child(_planet)
 	var ball := SphereMesh.new()
-	ball.radial_segments = 128
-	ball.rings = 64
+	ball.radial_segments = 256
+	ball.rings = 128
 	ball.radius = 1.0
 	ball.height = 2.0
 	var noise := Worlds.noise()
@@ -325,7 +325,7 @@ func _show_arrival(s: Sim, real: float) -> void:
 	shake = maxf(shake, 0.30 * (1.0 - smoothstep(0.0, 2.0, t)))
 	# Up is away from the planet; the sun comes up over the edge ahead.
 	var r := s.planet_r
-	var high := r * 0.020
+	var high := r * 0.0085
 	var sun := SUN.normalized()
 	var side := sun.cross(Vector3.UP).normalized()
 	var w := side.cross(sun)
@@ -339,8 +339,9 @@ func _show_arrival(s: Sim, real: float) -> void:
 	ship.transform = Transform3D(level * Basis.from_euler(Vector3(-0.03, 0.30, 0.16 * sin(t * 0.5) - 0.10)), at)
 	# The ground slides by underneath.
 	_planet.rotation = Vector3.ZERO
-	_planet.rotate(level.y, world.turn)      # the part worth seeing
-	_planet.rotate(level.x, world.tip + t * 0.014)
+	_planet.rotate(w, world.turn)      # the part worth seeing
+	# The ground turns along under the ship, or it would race past.
+	_planet.rotate(w.cross(sun), world.tip + deg_to_rad(26.0 * climb) * 0.8)
 	camera.fov = 58.0
 	var ease_ := 1.0 - exp(-t / 4.0)
 	var off := Vector3(5.0, 1.6, 9.0).lerp(Vector3(9.0, 5.0, 21.0), ease_)
