@@ -50,6 +50,7 @@ var _sun := DirectionalLight3D.new()
 var _planet_mat: ShaderMaterial
 var _station: StationView
 var _indoors := 0.0
+var _back := 0.0             # how far the camera has pulled back from a crash
 
 func _ready() -> void:
 	_make_space()
@@ -221,6 +222,7 @@ func begin(s: Sim) -> void:
 		_station.queue_free()
 		_station = null
 	_indoors = 0.0
+	_back = 0.0
 	if s.station:
 		_station = StationView.new(s.station, _edges, _shader)
 		add_child(_station)
@@ -263,11 +265,6 @@ func show_events(s: Sim) -> void:
 			"door":
 				_blast(e.pos, 9.0, Vector3.ZERO, Color(1.0, 0.3, 0.3))
 				shake = maxf(shake, 0.4)
-			"smash":
-				# Small ones, off to the sides: the way ahead has to stay visible.
-				for i in 4:
-					var out := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
-					_blast(e.pos + out * 16.0, 1.6, s.velocity() * 0.5, GOLD)
 			"through":
 				flash = 1.0
 				shake = maxf(shake, 0.5)
@@ -282,8 +279,10 @@ func show_events(s: Sim) -> void:
 			"lost":
 				if s.hull <= 0.0:
 					ship.visible = false
+					# Against a gate, blow up on this side of it.
+					var at: Vector3 = e.pos - s.forward() * (12.0 if s.crashed >= 0 else 0.0)
 					for i in 4:
-						_blast(e.pos + Vector3(randfn(0, 2), randfn(0, 2), randfn(0, 2)), 3.0 + i * 2.0, s.velocity() * 0.25, HEAT)
+						_blast(at + Vector3(randfn(0, 2), randfn(0, 2), randfn(0, 2)), 3.0 + i * 2.0, s.velocity() * (0.25 if s.crashed < 0 else -0.05), HEAT)
 					shake = 1.4
 
 func _blast(at: Vector3, r: float, drift: Vector3, tint: Color) -> void:
@@ -440,6 +439,8 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
 	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))
 	camera.transform = Transform3D(b, s.pos - _sway + _cam_basis * (Vector3(0, 3.6, 15.0 + rush * 2.5) * zoom if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
+	_back = lerpf(_back, 34.0 if s.crashed >= 0 else 0.0, 1.0 - exp(-real * 7.0))
+	camera.position += _cam_basis.z * _back
 	if s.inside:
 		# Keep the camera within the walls.
 		var at := s.station.along(camera.position)

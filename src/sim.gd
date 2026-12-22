@@ -97,6 +97,9 @@ var station: Station         # null when the flight has none
 var inside := false          # in the station's tunnel
 var tunnel_hits := 0
 var doors_opened := 0
+var _way := Vector2.ZERO     # the tunnel's direction a step ago: yaw, pitch
+var _guided := false
+var crashed := -1            # the kind of gate that ended the flight
 
 var planet_pos: Vector3
 var planet_r := 900.0
@@ -218,6 +221,8 @@ func _fly(dt: float, c: Controls) -> void:
 	pitch = clampf(pitch + turn.y * dt, -MAX_PITCH, MAX_PITCH)
 	if inside:
 		_guide(dt)
+	else:
+		_guided = false
 	pos += (velocity() + push) * dt
 	push *= exp(-dt * 2.4)
 	safe = maxf(0.0, safe - dt)
@@ -283,7 +288,7 @@ func _assist(from: Vector3, dir: Vector3) -> Vector3:
 	if inside:
 		for g in station.gates:
 			var d := station.gate_spot(g) - from
-			if g.kind == Station.DOOR and not g.open and not g.broken and d.length() < 620.0 and d.angle_to(dir) < 0.05 + 12.0 / d.length():
+			if g.kind == Station.DOOR and not g.open and d.length() < 620.0 and d.angle_to(dir) < 0.05 + 12.0 / d.length():
 				return d.normalized()
 	return out
 
@@ -581,9 +586,17 @@ func _guide(dt: float) -> void:
 	var way := -1.0 if f.z < 0.0 else 1.0
 	var tilt := Station.slope(s) * -way if s > 0.0 else Vector2.ZERO
 	var want := (station.place.basis * Vector3(tilt.x, tilt.y, way)).normalized()
+	var to := Vector2(atan2(-want.x, -want.z), asin(want.y))
+	# Turn exactly as much as the tunnel does: lagging behind it would drag the
+	# ship sideways into the gates.
+	if _guided:
+		yaw += angle_difference(_way.x, to.x)
+		pitch += to.y - _way.y
+	_way = to
+	_guided = true
 	var k := 1.0 - exp(-dt * GUIDE)
-	yaw = lerp_angle(yaw, atan2(-want.x, -want.z), k)
-	pitch = lerpf(pitch, asin(want.y), k)
+	yaw = lerp_angle(yaw, to.x, k)
+	pitch = lerpf(pitch, to.y, k)
 
 ## Along the tunnel's wall: sparks and a little damage, and the nose is turned
 ## back the way the tunnel goes.
@@ -640,12 +653,14 @@ func _cross_gates(was: float, now: float, q0: Vector2, q1: Vector2) -> void:
 		var space := Station.room(g, q, time) - SHIP_R
 		var side := basis().x.dot(station.place.basis * Vector3(signf(q.x), 0, 0))
 		if space < 0.0:
-			g.broken = true
-			events.append({t = "smash", pos = station.spot(g.s, q), gate = g})
-			if safe <= 0.0 and calm <= 0.0:
-				_hurt(22.0, forward(), false)
-			if over():
-				return
+			# Gates are solid: this is the end, whatever the hull.
+			pos = station.spot(g.s, q) - forward() * SHIP_R
+			hits += 1
+			tunnel_hits += 1
+			crashed = g.kind
+			hull = 0.0
+			_lose("CRASHED INTO A CLOSED DOOR" if g.kind == Station.DOOR else "CRASHED INTO A GATE")
+			return
 		else:
 			events.append({t = "gate", side = side})
 			if space < 7.0:
@@ -659,7 +674,7 @@ func _bolt_hits_station(at: Vector3, move: Vector3) -> bool:
 	var s0 := station.along(at)
 	var s1 := station.along(at + move)
 	for g in station.gates:
-		if s0 > g.s or s1 < g.s or g.open or g.broken:
+		if s0 > g.s or s1 < g.s or g.open:
 			continue
 		var p := at + move * ((g.s - s0) / maxf(0.01, s1 - s0))
 		var q := station.off(p)

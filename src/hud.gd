@@ -67,8 +67,6 @@ func show_events() -> void:
 				_say("INTO THE STATION", CYAN, 1.4)
 			"door":
 				_pop(e.pos, "OPEN +%d" % e.points, GREEN, 30)
-			"smash":
-				_say("CRASHED THROUGH", RED, 1.0)
 			"through":
 				_say(("PERFECT! +%d" if e.clean else "THROUGH! +%d") % e.points, GREEN, 2.2)
 			"near":

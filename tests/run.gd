@@ -310,7 +310,14 @@ func test_station_enter_and_leave() -> bool:
 		s.step(1.0 / 60.0, c)
 		stuck += 1.0 / 60.0
 	ok(not s.over() and has(s, "through"), "without steering the tunnel carries a ship through (hull %.0f)" % s.hull)
-	ok(s.hull > 70.0, "and hardly scratches it")
+	ok(s.hull == 100.0, "and doesn't scratch it")
+	s = station_sim(100.0, Vector2(-12, 6))
+	s.station.gates.clear()
+	var most := 0.0
+	while s.station.along(s.pos) < Station.LONG - 50.0 and not s.over():
+		s.step(1.0 / 60.0, c)
+		most = maxf(most, s.station.off(s.pos).distance_to(Vector2(-12, 6)))
+	ok(most < 8.0, "the bends never drag the ship sideways (%.1f)" % most)
 	ok(s.fuel >= fuel, "the tunnel burns no fuel")
 	return true
 
@@ -354,10 +361,17 @@ func test_station_doors_and_gates() -> bool:
 		c.aim = s.station.gate_spot(door)
 		s.step(1.0 / 60.0, c)
 	ok(door.open and s.doors_opened == 1, "shooting the core opens a door")
-	s = station_sim(960.0)
+	s = station_sim(1190.0)
 	run(s, Sim.Controls.new(), 0.5)
-	ok(s.hits == 1 and s.station.gates[3].broken and has(s, "smash"), "a closed door is a crash")
-	ok(s.events.any(func(e): return e.t == "hit" and e.harm == 22.0) and not s.over(), "which hurts, but the ship breaks through")
+	ok(s.state == Sim.LOST and has(s, "lost"), "flying into a closed door is the end")
+	ok(s.station.along(s.pos) < 1230.0, "and the ship stops in front of it")
+	s = station_sim(450.0, Vector2(12, 0))
+	s.safe = 5.0
+	run(s, Sim.Controls.new(), 0.5)
+	ok(s.state == Sim.LOST, "so is a gate, even just after another hit")
+	s = station_sim(450.0, Vector2(-20, 0))
+	run(s, Sim.Controls.new(), 0.5)
+	ok(s.state == Sim.FLYING and s.hits == 0, "the free side is free")
 	return true
 
 func test_score_only_for_getting_closer() -> bool:
@@ -389,7 +403,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [2, 8], 0.5: [6, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -399,7 +413,7 @@ func play_bot(skill: float, level: int) -> void:
 		finish(s, Bot.new(skill, i))
 		if s.state == Sim.ARRIVED:
 			won += 1
-		line += " %s%.0fs/h%.0f/f%.0f/k%d/n%d/hit%d/t%d/d%d" % ["W" if s.state == Sim.ARRIVED else "L", s.time, s.hull, s.fuel, s.kills, s.nears, s.hits, s.tunnel_hits, s.doors_opened]
+		line += " %s%.0fs/h%.0f/f%.0f/k%d/n%d/hit%d/t%d/d%d/g%d" % ["W" if s.state == Sim.ARRIVED else "L", s.time, s.hull, s.fuel, s.kills, s.nears, s.hits, s.tunnel_hits, s.doors_opened, s.crashed]
 	print("planet %d bot %.1f won %d of 10:%s" % [level, skill, won, line])
 	var want: Array = EXPECT[level][skill]
 	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])

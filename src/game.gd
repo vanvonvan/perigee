@@ -413,7 +413,7 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 				hud.prompt = "SHOOT THE RED CORE TO OPEN THE DOOR"
 				return
 	if sim.station and lesson >= 3 and sim.time < 7.0:
-		hud.prompt = "THE STATION IS A SHORTCUT: FAST, AND IT BURNS NO FUEL"
+		hud.prompt = "THE STATION IS A FAST SHORTCUT, BUT DON'T TOUCH ITS ORANGE GATES"
 		return
 	match lesson:
 		0:

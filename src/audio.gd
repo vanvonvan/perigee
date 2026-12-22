@@ -92,8 +92,6 @@ func show_events(s: Sim) -> void:
 			"door":
 				play("boom_mid2", 0.9, 0.8)
 				play("powerdown", 0.6, 1.8)
-			"smash":
-				play("boom_big", 0.9, 0.9)
 			"gate":
 				play("whoosh1", 0.8, 0.75)
 			"enter":

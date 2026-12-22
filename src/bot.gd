@@ -9,6 +9,8 @@ var _controls := Sim.Controls.new()
 var _next: Array = []       # decisions made, not yet carried out: [when, controls]
 var _think := 0.0
 var _idle := Sim.Controls.new()
+var _gate: Station.Gate      # the one it is steering for, and how far off it judged
+var _slip := Vector2.ZERO
 
 func _init(level: float, seed_value := 1) -> void:
 	skill = level
@@ -74,21 +76,23 @@ func _decide(s: Sim) -> void:
 	_controls.stick = want
 	_controls.boost = false
 
-## Through the station: find a clear place in the next gate and head for it.
+## Through the station: find a clear place in the next gate and drift to it,
+## easing off on the way. Clumsy players misjudge where the gap is.
 func _tunnel(s: Sim) -> void:
 	var st := s.station
 	var here := st.along(s.pos)
-	var q := st.off(s.pos)
+	var f := st.place.basis.inverse() * s.forward()
+	var drift := (Vector2(f.x, f.y) + Station.slope(here) * signf(f.z)) * s.speed
+	# What it does now takes effect a moment later: judge from there.
+	var q := st.off(s.pos) + drift * lerpf(0.4, 0.12, skill)
 	var next: Station.Gate = null
 	for g in st.gates:
-		if g.s > here + 4.0 and not g.open and not g.broken:
+		if g.s > here + 2.0 and not g.open:
 			next = g
 			break
 	var goal := Vector2.ZERO
-	var ahead := 85.0
 	_controls.fire = false
 	if next and next.s - here < 330.0:
-		ahead = clampf(next.s - here, 25.0, 110.0)
 		var when := s.time + (next.s - here) / s.speed
 		if next.kind == Station.DOOR:
 			_controls.aim = st.gate_spot(next) + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * lerpf(9.0, 2.0, skill)
@@ -97,13 +101,16 @@ func _tunnel(s: Sim) -> void:
 			var best := 1e9
 			for i in 40:
 				var c := Vector2.from_angle(i * 2.4) * 33.0 * sqrt(i / 40.0)
-				var space := Station.room(next, c, when)
-				var cost := c.distance_to(q) + maxf(0.0, 10.0 - space) * 12.0
+				var cost := c.distance_to(q) + maxf(0.0, 10.0 - Station.room(next, c, when)) * 12.0
 				if cost < best:
 					best = cost
 					goal = c
-			goal += Vector2(rng.randfn(), rng.randfn()) * lerpf(7.0, 1.0, skill)
-	_controls.stick = (_toward(s.basis(), st.spot(here + ahead, goal) - s.pos) * 2.0).limit_length(1.0)
+			if next != _gate:
+				_gate = next
+				_slip = Vector2(rng.randfn(), rng.randfn()) * lerpf(6.0, 1.0, skill)
+			goal += _slip
+	var want := ((goal - q) * lerpf(1.7, 2.6, skill)).limit_length(80.0)
+	_controls.stick = ((want - drift) / 110.0).limit_length(1.0)
 
 func _aim_at(s: Sim, r: Sim.Rock) -> void:
 	var dist := r.pos.distance_to(s.pos)

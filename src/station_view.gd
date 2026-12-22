@@ -91,7 +91,7 @@ func step(s: Sim, dt: float, eye: Vector3) -> void:
 			g.open_age += dt
 		# The camera follows through: don't let it fly into a gate.
 		var hit := absf(lens - g.s) < 9.0 and here > g.s and Station.room(g, st.off(eye), s.time) < 4.0
-		n.visible = not g.broken and not hit
+		n.visible = not hit
 		if g.kind == Station.DOOR:
 			var wide := smoothstep(0.0, 0.22, g.open_age) * (Station.INNER + 3.0)
 			(n.get_child(0) as Node3D).position.x = wide

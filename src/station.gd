@@ -27,7 +27,6 @@ class Gate:
 	var at := Vector2.ZERO   # hole: where its middle is
 	var hp := 3
 	var open := false        # a door whose core was shot
-	var broken := false      # the ship crashed through
 	var open_age := 0.0
 
 class Hoop:
@@ -47,22 +46,21 @@ var cans: Array[Can] = []
 
 func _init(at: Vector3, towards: Vector3) -> void:
 	place = Transform3D(Basis.looking_at(towards), at)
-	_gate(330, HALF, 0.0, -4.0)
-	_gate(560, HALF, PI, -4.0)
-	_gate(780, BEAM, PI * 0.5, 9.0)
-	_gate(1000, DOOR)
-	_gate(1220, HOLE, 0.0, 19.0, 0.0, Vector2(15, -9))
-	_gate(1430, BEAM, 0.0, 7.5, 0.9)
-	_gate(1640, HALF, PI * 0.5, -6.0)
-	_gate(1840, DOOR)
-	_gate(2040, BEAM, 1.0, 7.5, -1.3)
-	_gate(2240, HOLE, 0.0, 17.0, 0.0, Vector2(-14, 10))
-	_gate(2450, BEAM, 0.0, 8.0, 1.5)
+	# One touch ends the flight, so they start simple and leave time to cross over.
+	_gate(490, HALF, 0.0, -3.0)
+	_gate(750, HALF, PI, -3.0)
+	_gate(990, BEAM, PI * 0.5, 8.0)
+	_gate(1230, DOOR)
+	_gate(1470, HOLE, 0.0, 20.0, 0.0, Vector2(15, -9))
+	_gate(1710, BEAM, 0.0, 7.0, 0.9)
+	_gate(1950, DOOR)
+	_gate(2200, HOLE, 0.0, 18.0, 0.0, Vector2(-14, 10))
+	_gate(2460, BEAM, 0.0, 7.5, 1.4)
 	for i in 6:
 		var h := Hoop.new()
 		h.pos = place * Vector3(0, 0, 1150.0 - i * 180.0)
 		hoops.append(h)
-	for c: Array in [[450, Vector2(18, 0), 0], [1110, Vector2(0, 0), 1], [1740, Vector2(-10, -12), 0], [2340, Vector2(8, 8), 0]]:
+	for c: Array in [[620, Vector2(14, 0), 0], [1310, Vector2(0, 0), 1], [1830, Vector2(-10, -12), 0], [2330, Vector2(-8, 8), 0]]:
 		var k := Can.new()
 		k.s = c[0]; k.q = c[1]; k.kind = c[2]
 		cans.append(k)
@@ -104,9 +102,9 @@ func spot(s: float, q: Vector2) -> Vector3:
 func gate_spot(g: Gate) -> Vector3:
 	return spot(g.s, Vector2.ZERO)
 
-## Space left between `q` and the solid part of a gate; below 0 is a crash.
+## Space left between `q` and the solid part of a gate; below 0 is the end.
 static func room(g: Gate, q: Vector2, time: float) -> float:
-	if g.open or g.broken:
+	if g.open:
 		return 99.0
 	var n := Vector2.from_angle(g.angle + g.spin * time)
 	match g.kind:
