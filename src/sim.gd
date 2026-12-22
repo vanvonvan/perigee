@@ -22,7 +22,9 @@ const NEAR_GAP := 10.0
 const PULL_R := 125.0         # cans this close come to the ship: about its turning circle
 const TAKE_R := 16.0
 const WAVE_R := 105.0         # how far a fuel can blows up what is round it
-const WAVE_SPEED := 210.0
+const WAVE_SPEED := 260.0
+const PUSH_R := 480.0         # beyond the fire the wave can't burn, but it still pushes the ship
+const PUSH := 150.0           # how hard, right next to the blast
 const CAN_SAFE := 1.5         # seconds a new can can't be shot, so that a fuel rock's can survives
 const MAX_PITCH := 1.35
 const UNITS_PER_MILE := 10.0
@@ -62,6 +64,8 @@ class Wave:
 	var pos: Vector3
 	var r := 0.0
 	var rocks := 0
+	var burnt_out := false
+	var felt := false        # has it passed the ship?
 
 class Bolt:
 	var pos: Vector3
@@ -80,6 +84,8 @@ var hull := 100.0
 var fuel := 100.0
 var drift_left := DRIFT_SECONDS
 var safe := 0.0              # seconds left without damage after a hit
+var calm := 0.0              # the same, but after a shove: the ship isn't hurt, so it doesn't blink
+var push := Vector3.ZERO     # how a blast is moving the ship
 var boosting := false
 var braking := false
 
@@ -190,8 +196,10 @@ func _fly(dt: float, c: Controls) -> void:
 	turn = turn.lerp(stick * rate, 1.0 - exp(-dt * 7.0))
 	yaw = wrapf(yaw - turn.x * dt, -PI, PI)
 	pitch = clampf(pitch + turn.y * dt, -MAX_PITCH, MAX_PITCH)
-	pos += velocity() * dt
+	pos += (velocity() + push) * dt
+	push *= exp(-dt * 2.4)
 	safe = maxf(0.0, safe - dt)
+	calm = maxf(0.0, calm - dt)
 
 func _burn(dt: float) -> void:
 	if state == DRIFTING:
@@ -323,7 +331,10 @@ func _move_waves(dt: float) -> void:
 	for i in range(waves.size() - 1, -1, -1):
 		var w := waves[i]
 		w.r += WAVE_SPEED * dt
-		if not over():
+		if not over() and not w.felt and pos.distance_to(w.pos) < w.r:
+			w.felt = true
+			_shove(w)
+		if not over() and not w.burnt_out:
 			for k in range(rocks.size() - 1, -1, -1):
 				var r := rocks[k]
 				if r.pos.distance_to(w.pos) < w.r + r.r:
@@ -332,10 +343,30 @@ func _move_waves(dt: float) -> void:
 			for p: Pickup in pickups.duplicate():
 				if p.kind == FUEL and not p.pulled and p.age >= CAN_SAFE and p.pos.distance_to(w.pos) < w.r:
 					_blow_up(p)
-		if w.r >= WAVE_R:
+		if w.r >= WAVE_R and not w.burnt_out:
+			w.burnt_out = true
 			if w.rocks >= 3:
 				events.append({t = "fuel_combo", pos = w.pos, rocks = w.rocks})
+		if w.r >= PUSH_R:
 			waves.remove_at(i)
+
+## The wave throws the ship aside and turns its nose away, but never hurts it,
+## nor lets it be hurt by a rock it is thrown into.
+func _shove(w: Wave) -> void:
+	var force := 1.0 - pos.distance_to(w.pos) / PUSH_R
+	if force <= 0.0:
+		return
+	var b := basis()
+	var away := b.inverse() * (pos - w.pos).normalized()
+	# Mostly sideways: straight back would only feel like braking.
+	var side := Vector2(away.x, away.y)
+	if side.length() < 0.12:
+		side = Vector2(away.x + (0.6 if rng.randf() < 0.5 else -0.6), 0.8)
+	side = side.normalized()
+	push = (push + (b.x * side.x + b.y * side.y - b.z * -0.35 * signf(away.z)) * PUSH * force).limit_length(PUSH * 1.2)
+	turn += Vector2(side.x, side.y) * 2.6 * force
+	calm = maxf(calm, 0.6 + 0.7 * force)
+	events.append({t = "shoved", force = force, side = side.x})
 
 func _move_rocks(dt: float) -> void:
 	var v := velocity()
@@ -383,7 +414,7 @@ func _move_rocks(dt: float) -> void:
 
 ## True if the rock broke on the ship. A glancing touch costs little.
 func _hit_ship(r: Rock, _close: float) -> bool:
-	if safe > 0.0:
+	if safe > 0.0 or calm > 0.0:
 		return false
 	var rel := r.vel - velocity()
 	var d := r.pos - pos

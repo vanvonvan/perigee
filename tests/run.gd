@@ -250,6 +250,29 @@ func test_new_rocks_do_not_grow() -> bool:
 	ok(first > 6.0 and is_equal_approx(first, later), "a new rock has its full size at once (%.2f, %.2f)" % [first, later])
 	return true
 
+func test_blast_moves_the_ship_unhurt() -> bool:
+	for at: Vector3 in [Vector3(0, 0, -200), Vector3(-90, 0, -170), Vector3(60, 60, -260)]:
+		var s := empty()
+		s._add_pickup(at, Sim.FUEL)
+		s._blow_up(s.pickups[0])
+		while not has(s, "shoved") and s.time < 2.0:
+			s.step(1.0 / 60.0, Sim.Controls.new())
+		rock(s, s.pos + (s.velocity() + s.push) * 0.15)      # right in the way
+		run(s, Sim.Controls.new(), 1.2)
+		ok(has(s, "shoved"), "the wave reaches the ship")
+		var off := Vector2(s.pos.x, s.pos.y).length()
+		ok(off > 20.0, "and throws it aside (%.0f)" % off)
+		ok(s.hull == 100.0, "without hurting it")
+		ok(s.pos.z < -120.0 and s.push.length() < 20.0, "it flies on, and steadies")
+		if at.x != 0.0:
+			ok(signf(s.pos.x) == -signf(at.x), "it is thrown away from the blast")
+	var far := empty()
+	far._add_pickup(Vector3(0, 0, -900), Sim.FUEL)
+	far._blow_up(far.pickups[0])
+	run(far, Sim.Controls.new(), 1.5)
+	ok(not has(far, "shoved"), "a far blast isn't felt")
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI

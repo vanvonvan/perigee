@@ -71,6 +71,9 @@ func show_events(s: Sim) -> void:
 				play_at(pick, e.pos, 1.5, randf_range(0.88, 1.1))
 			"fuel_boom":
 				play("boom_fuel", clampf(260.0 / maxf(80.0, e.pos.distance_to(s.pos)), 0.45, 1.0), randf_range(0.94, 1.04))
+			"shoved":
+				play("boom_mid1", 0.25 + e.force * 0.6, 0.5)
+				play("whoosh1", 0.3 + e.force * 0.5, 0.55)
 			"near":
 				play_at("whoosh%d" % (randi() % 2 + 1), s.pos + s.basis().x * signf(e.side) * 26.0, 1.3, clampf(1.45 - e.r * 0.05, 0.6, 1.4) * randf_range(0.93, 1.07))
 			"hit":

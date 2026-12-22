@@ -32,6 +32,9 @@ var _pickups: Array[Node3D] = []
 var _waves: Array[MeshInstance3D] = []
 var _later: Array[Dictionary] = []      # explosions still to come
 var flash := 0.0
+var _sway := Vector3.ZERO        # the ship is thrown first, the camera follows
+var _roll := 0.0
+var _roll_speed := 0.0
 var _planet := Node3D.new()
 var _cam_basis := Basis.IDENTITY
 var _bank := 0.0
@@ -196,6 +199,9 @@ func begin(s: Sim) -> void:
 		p.queue_free()
 	_pickups.clear()
 	_later.clear()
+	_sway = Vector3.ZERO
+	_roll = 0.0
+	_roll_speed = 0.0
 	flash = 0.0
 
 func show_events(s: Sim) -> void:
@@ -220,6 +226,9 @@ func show_events(s: Sim) -> void:
 				var near := clampf(300.0 / maxf(60.0, e.pos.distance_to(s.pos)), 0.35, 1.3)
 				shake = maxf(shake, near)
 				flash = maxf(flash, minf(1.0, near))
+			"shoved":
+				shake = maxf(shake, 0.35 + e.force * 0.8)
+				_roll_speed -= signf(e.side) * e.force * 13.0
 			"near":
 				shake = maxf(shake, 0.28)
 			"hit":
@@ -328,7 +337,7 @@ func _show_waves(s: Sim) -> void:
 			var w := s.waves[i]
 			_waves[i].position = w.pos
 			_waves[i].scale = Vector3.ONE * maxf(0.1, w.r)
-			(_waves[i].material_override as ShaderMaterial).set_shader_parameter("power", pow(1.0 - w.r / Sim.WAVE_R, 0.8) * 1.6)
+			(_waves[i].material_override as ShaderMaterial).set_shader_parameter("power", pow(maxf(0.0, 1.0 - w.r / Sim.WAVE_R), 0.8) * 1.6 + 0.16 * (1.0 - w.r / Sim.PUSH_R))
 
 func _show_bolts(s: Sim) -> void:
 	var n := mini(s.bolts.size(), 64)
@@ -344,8 +353,12 @@ func _show_bolts(s: Sim) -> void:
 
 func _show_ship(s: Sim, dt: float) -> void:
 	_bank = lerpf(_bank, -s.turn.x * 0.62, 1.0 - exp(-dt * 8.0))
+	# After a shove the ship rocks from side to side until it steadies.
+	_roll_speed += (-_roll * 42.0 - _roll_speed * 3.6) * dt
+	_roll += _roll_speed * dt
+	_sway = _sway.lerp(s.push * 0.075, 1.0 - exp(-dt * 9.0))
 	jolt = lerpf(jolt, 0.0, 1.0 - exp(-dt * 5.0))
-	var b := s.basis() * Basis.from_euler(Vector3(s.turn.y * 0.12, -s.turn.x * 0.10, _bank + jolt * 3.0))
+	var b := s.basis() * Basis.from_euler(Vector3(s.turn.y * 0.12, -s.turn.x * 0.10, _bank + jolt * 3.0 + _roll))
 	ship.transform = Transform3D(b, s.pos)
 	# Blink while a hit can't hurt.
 	if not s.over():
@@ -371,7 +384,7 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 	var t := _clock * 38.0
 	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
 	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))
-	camera.transform = Transform3D(b, s.pos + _cam_basis * (Vector3(0, 3.6, 15.0 + rush * 2.5) * zoom if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
+	camera.transform = Transform3D(b, s.pos - _sway + _cam_basis * (Vector3(0, 3.6, 15.0 + rush * 2.5) * zoom if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
 	_dust.set_shader_parameter("eye", camera.position)
 	_dust.set_shader_parameter("velocity", s.velocity())
 	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))
