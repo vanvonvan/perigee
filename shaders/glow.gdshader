@@ -11,6 +11,6 @@ void vertex() {
 void fragment() {
 	float r = length(UV - 0.5) * 2.0;
 	float ball = pow(max(0.0, 1.0 - r), 2.4);
-	float hoop = exp(-pow((r - 0.86) * 15.0, 2.0)) * step(r, 1.0) + pow(clamp(r, 0.0, 1.0), 6.0) * 0.12 * step(r, 0.9);
+	float hoop = exp(-pow((r - 0.90) * 30.0, 2.0)) * step(r, 1.0) + pow(clamp(r, 0.0, 1.0), 6.0) * 0.12 * step(r, 0.9);
 	ALBEDO = color * power * mix(ball, hoop, ring);
 }

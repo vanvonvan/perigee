@@ -28,6 +28,14 @@ var _tails := MultiMesh.new()
 var _dust: ShaderMaterial
 var _flame: MeshInstance3D
 var _flame_mat: ShaderMaterial
+var _core: MeshInstance3D
+var _core_mat: ShaderMaterial
+var _parts: Array[MeshInstance3D] = []     # of the ship: body, engine, wings
+var _lamps: Array[ShaderMaterial] = []
+var _smoke: GPUParticles3D
+var _shorts: GPUParticles3D
+var _burnt := 0.0
+var _torn := -1.0            # seconds since the ship broke up
 var _engine_light := OmniLight3D.new()
 var _ship_mat: ShaderMaterial
 var _muzzle: MeshInstance3D
@@ -84,9 +92,22 @@ func _ready() -> void:
 	_bolts.visible_instance_count = 0
 	_place(_bolts, _shader("bolt"))
 	var shard := Shapes.rock(99, 8)
-	shard.surface_set_material(0, _edges(Color(0.16, 0.13, 0.13), Color(1.0, 0.35, 0.12), 0.03, 0.5))
+	var stone := _edges(Color(0.055, 0.05, 0.055), Color(1.0, 0.42, 0.10), 0.03, 0.5)
+	stone.set_shader_parameter("cooling", true)
+	shard.surface_set_material(0, stone)
+	var clouds := FastNoiseLite.new()
+	clouds.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	clouds.frequency = 0.018
+	clouds.fractal_octaves = 4
+	var img := clouds.get_seamless_image(256, 256)
+	img.generate_mipmaps()
+	var fire := _shader("fire")
+	var clouds_map := ImageTexture.create_from_image(img)
+	for m in [fire, _smoke.material_override]:
+		(m as ShaderMaterial).set_shader_parameter("noise_map", clouds_map)
+	var spark := _shader("spark")
 	for i in 30:
-		var b := Blast.new(shard)
+		var b := Blast.new(shard, fire, spark)
 		_blasts.append(b)
 		add_child(b)
 	add_child(camera)
@@ -186,14 +207,37 @@ func _make_space() -> void:
 
 func _make_ship() -> void:
 	add_child(ship)
-	_ship_mat = _edges(Color(0.25, 0.28, 0.36), Color(0.12, 0.75, 1.0), 0.012, 1.3)
-	_ship_mat.set_shader_parameter("metal", 1.0)
-	_mesh(Shapes.ship(), _ship_mat, ship)
-	_mesh(Shapes.canopy(), _edges(Color(0.02, 0.10, 0.16), Color(0.5, 0.95, 1.0), 0.012, 1.2), ship)
+	_ship_mat = _shader("ship")
+	for i in 4:
+		_parts.append(_mesh(Shapes.ship(i), _ship_mat, ship))
+	var glass := StandardMaterial3D.new()
+	glass.albedo_color = Color(0.01, 0.03, 0.05)
+	glass.roughness = 0.08
+	glass.metallic = 0.6
+	glass.rim_enabled = true
+	glass.emission_enabled = true
+	glass.emission = Color(0.02, 0.14, 0.20)
+	_mesh(Shapes.canopy(), glass, _parts[0])
+	# Wingtip lights, red and green as on any craft, and a white one on the tail.
+	for k: Array in [[Vector3(-2.1, -0.12, 2.0), Color(1.0, 0.12, 0.10), 2], [Vector3(2.1, -0.12, 2.0), Color(0.15, 1.0, 0.35), 3], [Vector3(0, 0.88, 2.3), Color(0.9, 0.95, 1.0), 0]]:
+		var lamp := _shader("glow")
+		lamp.set_shader_parameter("color", k[1])
+		var spot := _mesh(QuadMesh.new(), lamp, _parts[k[2]])
+		spot.position = k[0]
+		spot.scale = Vector3.ONE * (0.42 if k[2] else 0.9)
+		_lamps.append(lamp)
+	_smoke = _trail(30, 0.7, load("res://shaders/fire.gdshader"))
+	_shorts = _trail(14, 0.35, load("res://shaders/spark.gdshader"))
 	_flame_mat = _shader("flame")
+	_flame_mat.set_shader_parameter("knots", 1.0)
+	_core_mat = _shader("flame")
+	_core_mat.set_shader_parameter("knots", 1.0)
+	_core_mat.set_shader_parameter("color", Color(0.55, 0.85, 1.0))
 	var cone := Shapes.cone()
 	_flame = _mesh(cone, _flame_mat, ship)
-	_flame.position = Vector3(0, 0, 3.3)
+	_flame.position = Vector3(0, 0, 3.35)
+	_core = _mesh(cone, _core_mat, ship)
+	_core.position = Vector3(0, 0, 2.9)
 	_engine_light.position = Vector3(0, 0.6, 3.6)
 	_engine_light.light_color = Color(0.3, 0.8, 1.0)
 	_engine_light.omni_range = 9.0
@@ -202,12 +246,61 @@ func _make_ship() -> void:
 	g.set_shader_parameter("color", Color(0.4, 0.9, 1.0))
 	_muzzle = _mesh(QuadMesh.new(), g, self)
 
+## Smoke or sparks from a damaged hull, carried along with the ship.
+func _trail(count: int, seconds: float, shader: Shader) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = count
+	p.lifetime = seconds
+	p.emitting = false
+	p.local_coords = true
+	p.fixed_fps = 0
+	p.visibility_aabb = AABB(Vector3.ONE * -40.0, Vector3.ONE * 80.0)
+	var m := ParticleProcessMaterial.new()
+	m.gravity = Vector3.ZERO
+	m.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	p.process_material = m
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	p.material_override = mat
+	p.position = Vector3(0.5, 0.6, 1.9)
+	if shader.resource_path.contains("spark"):
+		m.emission_sphere_radius = 0.5
+		m.spread = 70.0
+		m.direction = Vector3(0, 0.6, 1)
+		m.initial_velocity_min = 6.0
+		m.initial_velocity_max = 20.0
+		m.particle_flag_align_y = true
+		m.scale_min = 0.2
+		m.scale_max = 0.45
+		p.explosiveness = 0.8
+		var box := BoxMesh.new()
+		box.size = Vector3(0.09, 1.5, 0.09)
+		p.draw_pass_1 = box
+		mat.set_shader_parameter("close", 4.0)
+	else:
+		m.emission_sphere_radius = 0.2
+		m.spread = 7.0
+		m.direction = Vector3(0, 0.12, 1)
+		m.initial_velocity_min = 9.0
+		m.initial_velocity_max = 14.0
+		m.scale_min = 0.5
+		m.scale_max = 1.3
+		mat.set_shader_parameter("cold", 0.75)
+		p.draw_pass_1 = QuadMesh.new()
+		mat.set_shader_parameter("close", 3.0)
+	ship.add_child(p)
+	return p
+
 ## Starts showing a new flight.
 func begin(s: Sim) -> void:
 	_cam_basis = s.basis()
 	_bank = 0.0
 	shake = 0.0
 	ship.visible = true
+	_torn = -1.0
+	_burnt = 0.0
+	for p in _parts:
+		p.transform = Transform3D.IDENTITY
 	_planet.position = s.planet_pos
 	_planet.scale = Vector3.ONE * s.planet_r
 	var look: Array = LOOKS[s.level]
@@ -278,7 +371,8 @@ func show_events(s: Sim) -> void:
 				_blast(e.pos, 1.3, s.velocity(), GOLD if e.kind == Sim.FUEL else GREEN)
 			"lost":
 				if s.hull <= 0.0:
-					ship.visible = false
+					ship.visible = true
+					_torn = 0.0
 					# Against a gate, blow up on this side of it.
 					var at: Vector3 = e.pos - s.forward() * (12.0 if s.crashed >= 0 else 0.0)
 					for i in 4:
@@ -290,7 +384,9 @@ func _blast(at: Vector3, r: float, drift: Vector3, tint: Color) -> void:
 	for b in _blasts:
 		if b.busy() > pick.busy():
 			pick = b
-	pick.fire(at, r, drift, tint)
+	# A few lights are enough; every one more costs time in a chain of blasts.
+	var lit := _blasts.filter(func(b): return b.shines()).size() < 5
+	pick.fire(at, r, drift, tint, r > 1.5 and (tint == HEAT or tint == GOLD), lit)
 
 ## `dt` is game time (it slows on big hits), `real` is the clock on the wall.
 func step(s: Sim, dt: float, real: float) -> void:
@@ -422,11 +518,38 @@ func _show_ship(s: Sim, dt: float) -> void:
 	if s.fuel < 12.0 and randf() < 0.25:
 		sputter = 0.2
 	var push := 0.0 if dry else remap(s.speed, Sim.BRAKE, Sim.BOOST, 0.55, 2.3) * sputter
-	_flame.scale = Vector3(0.58, 0.54, maxf(0.01, push * 4.6 + sin(_clock * 71.0) * 0.15))
+	if _torn >= 0.0:
+		push = 0.0
+	_flame.scale = Vector3(0.56, 0.53, maxf(0.01, push * 5.2 + sin(_clock * 71.0) * 0.15))
 	_flame.visible = push > 0.0
-	_flame_mat.set_shader_parameter("power", 0.7 + push * 0.5)
+	_flame_mat.set_shader_parameter("power", 0.55 + push * 0.4)
+	_core.scale = Vector3(0.30, 0.28, maxf(0.01, push * 2.4 + sin(_clock * 57.0) * 0.12))
+	_core.visible = push > 0.0
+	_core_mat.set_shader_parameter("power", 0.5 + push * 0.4)
+	_ship_mat.set_shader_parameter("heat", push * 0.75)
+	_burnt = lerpf(_burnt, 1.0 - s.hull / 100.0, 1.0 - exp(-dt * 5.0))
+	_ship_mat.set_shader_parameter("damage", _burnt)
+	var beat := fmod(_clock, 1.2)
+	_lamps[0].set_shader_parameter("power", 1.6)
+	_lamps[1].set_shader_parameter("power", 1.6)
+	_lamps[2].set_shader_parameter("power", 5.0 if beat < 0.06 or (beat > 0.18 and beat < 0.24) else 0.0)
+	_smoke.emitting = s.hull < 55.0 and _torn < 0.0
+	_shorts.emitting = s.hull < 35.0 and _torn < 0.0 and fmod(_clock, 0.9) < 0.4
+	if _torn >= 0.0:
+		_tear(s, dt)
 	_engine_light.light_energy = push * 1.4
-	_ship_mat.set_shader_parameter("edge_power", 0.3 if dry else 1.3)
+	_ship_mat.set_shader_parameter("power", 0.2 if dry else 1.0)
+
+## The ship's parts fly apart, spinning.
+func _tear(s: Sim, dt: float) -> void:
+	_torn += dt
+	# Against a gate they bounce back; in space they keep some of their speed.
+	var along := 16.0 if s.crashed >= 0 else -30.0
+	for i in 4:
+		var way: Vector3 = [Vector3(0.5, 3.0, -4.0), Vector3(-1.0, -2.0, 6.0), Vector3(-10.0, 1.5, 0.0), Vector3(10.0, 3.5, 1.0)][i]
+		var spin: Vector3 = [Vector3(1.1, 0.5, 2.0), Vector3(-1.6, 0.9, 0.7), Vector3(0.8, -1.4, 4.2), Vector3(-0.6, 1.2, -4.8)][i]
+		_parts[i].position = (way + Vector3(0, 0, along)) * _torn
+		_parts[i].rotation = spin * _torn
 
 func _show_camera(s: Sim, dt: float, real: float) -> void:
 	_cam_basis = _cam_basis.orthonormalized().slerp(s.basis(), 1.0 - exp(-dt * 6.5))

@@ -5,6 +5,7 @@ extends RefCounted
 ## how bright that light is.
 
 var st := SurfaceTool.new()
+var paint := Color.WHITE    # what the next faces are made of (ship.gdshader)
 var shine := 1.0             # how brightly the edges of the next faces glow
 
 func _init() -> void:
@@ -43,6 +44,7 @@ func face(p: PackedVector3Array, out: Vector3) -> void:
 func _corner(v: Vector3, normal: Vector3, edge: float) -> void:
 	st.set_normal(normal)
 	st.set_uv(Vector2(edge, shine))
+	st.set_color(paint)
 	st.add_vertex(v)
 
 ## Joins rings of points (all the same length) into a closed solid.
@@ -61,6 +63,43 @@ func loft(rings: Array) -> void:
 			var j := (k + 1) % a.size()
 			var q := PackedVector3Array([a[k], a[j], b[j], b[k]])
 			face(q, (q[0] + q[1] + q[2] + q[3]) * 0.25 - mid)
+	face(rings[0], mids[0] - mids[1])
+	face(rings[-1], mids[-1] - mids[-2])
+
+## Like loft, but rounded: its facets don't show.
+func skin(rings: Array) -> void:
+	var n: int = rings[0].size()
+	var mids: Array[Vector3] = []
+	for r: PackedVector3Array in rings:
+		var m := Vector3.ZERO
+		for v in r:
+			m += v
+		mids.append(m / n)
+	var flat: Array = []
+	for i in rings.size() - 1:
+		var row := PackedVector3Array()
+		for k in n:
+			var j := (k + 1) % n
+			var u := ((rings[i + 1][k] - rings[i][j]) as Vector3).cross(rings[i + 1][j] - rings[i][k]).normalized()
+			var c: Vector3 = (rings[i][k] + rings[i][j] + rings[i + 1][k] + rings[i + 1][j]) * 0.25
+			row.append(-u if u.dot(c - (mids[i] + mids[i + 1]) * 0.5) < 0.0 else u)
+		flat.append(row)
+	var around := func(i: int, k: int) -> Vector3:
+		var t := Vector3.ZERO
+		for a: int in [maxi(0, i - 1), mini(flat.size() - 1, i)]:
+			t += flat[a][k] + flat[a][(k + n - 1) % n]
+		return t.normalized()
+	for i in rings.size() - 1:
+		for k in n:
+			var j := (k + 1) % n
+			var c := [[i, k], [i, j], [i + 1, j], [i, k], [i + 1, j], [i + 1, k]]
+			var p: Array[Vector3] = []
+			for v: Array in c:
+				p.append(rings[v[0]][v[1]])
+			# Godot's front faces run clockwise.
+			var wrong := (p[1] - p[0]).cross(p[2] - p[0]).dot(flat[i][k]) > 0.0
+			for q: int in ([0, 2, 1, 3, 5, 4] if wrong else [0, 1, 2, 3, 4, 5]):
+				_corner(p[q], around.call(c[q][0], c[q][1]), 1.0)
 	face(rings[0], mids[0] - mids[1])
 	face(rings[-1], mids[-1] - mids[-2])
 
@@ -118,38 +157,133 @@ static func _blade(x: float, y: float, z0: float, z1: float, thick: float) -> Pa
 	var m := lerpf(z0, z1, 0.4)
 	return PackedVector3Array([Vector3(x, y, z0), Vector3(x, y + thick, m), Vector3(x, y, z1), Vector3(x, y - thick, m)])
 
+## A box with its corners cut off.
+static func _box(z: float, w: float, h: float, x := 0.0, y := 0.0) -> PackedVector3Array:
+	var p := PackedVector3Array()
+	for c: Vector2 in [Vector2(1, 0.45), Vector2(0.55, 1), Vector2(-0.55, 1), Vector2(-1, 0.45), Vector2(-1, -0.45), Vector2(-0.55, -1), Vector2(0.55, -1), Vector2(1, -0.45)]:
+		p.append(Vector3(x + c.x * w, y + c.y * h, z))
+	return p
+
+const HULL := Color(1.0, 0, 0, 1)
+const DARK := Color(0.0, 0, 0, 1)
+const METAL := Color(0.22, 0, 0, 0.0)
+const LAMP := Color(0.0, 1, 0, 0)
+const GLOW := Color(1.0, 0, 1, 0)
+
 ## The player's ship: a long dart with short wings, a gun on each tip and one
-## big engine in its tail. It points along -Z. Most of it is plain metal; only
-## the edges that show its shape glow.
-static func ship() -> ArrayMesh:
+## big engine in its tail. It points along -Z. It comes in four parts, which fly
+## apart when it is lost: 0 body, 1 engine, 2 left wing, 3 right wing.
+static func ship(part: int) -> ArrayMesh:
 	var s := Shapes.new()
-	s.shine = 0.16
-	s.loft([_oval(-5.4, 0.05, 0.04, 0, -0.16), _oval(-3.9, 0.30, 0.18, 0, -0.10), _oval(-1.9, 0.66, 0.42, 0, -0.02), _oval(0.4, 0.92, 0.64), _oval(1.7, 0.90, 0.70), _oval(2.4, 0.76, 0.70)])
-	s.shine = 0.9
-	s.loft([_oval(2.4, 0.84, 0.78, 0, 0, 12), _oval(2.85, 0.84, 0.78, 0, 0, 12), _oval(3.4, 0.62, 0.58, 0, 0, 12)])
-	s.shine = 0.16
-	s.loft([_oval(-2.4, 0.16, 0.08, 0, -0.42), _oval(-1.3, 0.42, 0.20, 0, -0.56), _oval(1.2, 0.46, 0.22, 0, -0.66), _oval(2.2, 0.22, 0.10, 0, -0.60)])
-	for side: float in [-1.0, 1.0]:
-		# Air scoops, flush with the body.
-		s.shine = 0.3
-		s.loft([_oval(-1.1, 0.20, 0.26, side * 0.86, 0.02), _oval(-0.9, 0.27, 0.32, side * 0.88, 0.02), _oval(0.8, 0.26, 0.30, side * 0.90, 0.0), _oval(2.0, 0.08, 0.12, side * 0.84, 0.0)])
-		s.shine = 0.75
-		s.loft([_blade(side * 0.8, -0.08, -0.8, 2.1, 0.16), _blade(side * 2.05, -0.30, 0.7, 2.2, 0.06)])
-		s.shine = 0.3
-		s.loft([_oval(-1.3, 0.05, 0.05, side * 2.1, -0.30, 6), _oval(0.2, 0.06, 0.06, side * 2.1, -0.30, 6), _oval(0.3, 0.15, 0.14, side * 2.1, -0.30, 6), _oval(2.2, 0.15, 0.14, side * 2.1, -0.30, 6), _oval(2.6, 0.07, 0.06, side * 2.1, -0.30, 6)])
-		s.shine = 0.75
-		var fin: Array = []
-		for k: Array in [[0.42, 0.55, 0.7, 2.3, 0.06], [0.95, 1.40, 1.9, 2.8, 0.02]]:
-			var x: float = side * k[0]
-			var m: float = lerpf(k[2], k[3], 0.4)
-			fin.append(PackedVector3Array([Vector3(x, k[1], k[2]), Vector3(x + k[4], k[1], m), Vector3(x, k[1], k[3]), Vector3(x - k[4], k[1], m)]))
-		s.loft(fin)
+	match part:
+		0:
+			s._ship_body()
+		1:
+			s._ship_engine()
+		2:
+			s._ship_wing(-1.0)
+		3:
+			s._ship_wing(1.0)
 	return s.done()
+
+func _ship_body() -> void:
+	shine = 0.0
+	paint = HULL
+	skin([_oval(-5.6, 0.03, 0.03, 0, -0.18, 20), _oval(-4.9, 0.15, 0.10, 0, -0.16, 20), _oval(-3.6, 0.36, 0.24, 0, -0.10, 20), _oval(-2.0, 0.62, 0.42, 0, -0.03, 20), _oval(-0.3, 0.80, 0.56, 0, 0, 20), _oval(1.2, 0.85, 0.64, 0, 0, 20), _oval(2.2, 0.80, 0.70, 0, 0, 20)])
+	# A spine from the cockpit to the engine.
+	paint = DARK
+	shine = 0.35
+	loft([_box(-0.4, 0.10, 0.06, 0, 0.50), _box(0.2, 0.24, 0.17, 0, 0.60), _box(1.7, 0.26, 0.17, 0, 0.68), _box(2.35, 0.18, 0.10, 0, 0.70)])
+	paint = LAMP
+	shine = 0.0
+	loft([_box(0.5, 0.035, 0.02, 0, 0.79), _box(1.6, 0.035, 0.02, 0, 0.86)])
+	# Belly.
+	paint = DARK
+	skin([_oval(-2.4, 0.16, 0.08, 0, -0.42, 12), _oval(-1.3, 0.42, 0.20, 0, -0.52, 12), _oval(1.2, 0.46, 0.22, 0, -0.62, 12), _oval(2.2, 0.22, 0.10, 0, -0.60, 12)])
+	for side: float in [-1.0, 1.0]:
+		# Air intakes, black inside.
+		paint = HULL
+		shine = 0.4
+		loft([_box(-1.45, 0.24, 0.30, side * 0.93, 0.02), _box(-1.1, 0.29, 0.34, side * 0.94, 0.02), _box(0.9, 0.27, 0.31, side * 0.90, 0.02), _box(2.15, 0.12, 0.20, side * 0.80, 0.02)])
+		paint = Color(0.0, 0, 0, 0)
+		shine = 0.0
+		loft([_box(-1.47, 0.17, 0.22, side * 0.93, 0.02), _box(-1.40, 0.17, 0.22, side * 0.93, 0.02)])
+		# Cooling vents beside the spine: they glow with the engine.
+		for i in 4:
+			var z := 0.75 + i * 0.30
+			paint = DARK
+			loft([_box(z - 0.02, 0.17, 0.035, side * 0.45, 0.585 + i * 0.012), _box(z + 0.20, 0.17, 0.035, side * 0.45, 0.60 + i * 0.012)])
+			paint = Color(0.0, 0, 0.55, 0)
+			loft([_box(z + 0.05, 0.13, 0.035, side * 0.45, 0.60 + i * 0.012), _box(z + 0.13, 0.13, 0.035, side * 0.45, 0.605 + i * 0.012)])
+		# Tail fins, leaning out.
+		paint = HULL
+		shine = 0.55
+		var fin: Array = []
+		for k: Array in [[0.42, 0.52, 0.5, 2.35, 0.06], [0.74, 1.05, 1.35, 2.62, 0.045], [0.98, 1.45, 2.0, 2.85, 0.03]]:
+			var m: float = lerpf(k[2], k[3], 0.4)
+			fin.append(PackedVector3Array([Vector3(side * k[0], k[1], k[2]), Vector3(side * k[0] + k[4], k[1], m), Vector3(side * k[0], k[1], k[3]), Vector3(side * k[0] - k[4], k[1], m)]))
+		loft(fin)
+		paint = LAMP
+		shine = 0.0
+		var tip := Vector3(side * 0.98, 1.45, 0)
+		loft([PackedVector3Array([tip + Vector3(-0.035, 0, 2.0), tip + Vector3(0.035, 0, 2.0), tip + Vector3(0.035, 0, 2.86), tip + Vector3(-0.035, 0, 2.86)]), PackedVector3Array([tip + Vector3(-0.02, 0.05, 2.06), tip + Vector3(0.02, 0.05, 2.06), tip + Vector3(0.02, 0.05, 2.88), tip + Vector3(-0.02, 0.05, 2.88)])])
+
+func _ship_engine() -> void:
+	shine = 0.0
+	paint = METAL
+	skin([_oval(2.1, 0.78, 0.70, 0, 0, 24), _oval(2.25, 0.88, 0.82, 0, 0, 24), _oval(2.65, 0.88, 0.82, 0, 0, 24), _oval(2.72, 0.80, 0.75, 0, 0, 24)])
+	paint = LAMP
+	skin([_oval(2.42, 0.89, 0.83, 0, 0, 24), _oval(2.48, 0.89, 0.83, 0, 0, 24)])
+	# The nozzle: overlapping plates, and a glowing throat inside.
+	var n := 14
+	for i in n:
+		var a := TAU * i / n
+		var u := Vector3(cos(a), sin(a) * 0.94, 0)
+		var v := Vector3(-sin(a), cos(a) * 0.94, 0)
+		paint = METAL if i % 2 else DARK
+		shine = 0.30
+		var rings: Array = []
+		for k: Array in [[2.62, 0.82, 0.175], [3.05, 0.84, 0.180], [3.60, 0.66, 0.138]]:
+			var c: Vector3 = u * k[1] + Vector3(0, 0, k[0])
+			rings.append(PackedVector3Array([c + v * k[2], c + u * 0.045, c - v * k[2], c - u * 0.05]))
+		loft(rings)
+	shine = 0.0
+	var hot := [Color(1, 0, 0.14, 0), Color(1, 0, 0.4, 0), Color(1, 0, 0.8, 0)]
+	var throat := [[3.56, 0.62], [3.2, 0.66], [2.8, 0.52], [2.5, 0.40]]
+	for k in 3:
+		paint = hot[k]
+		var a := _oval(throat[k][0], throat[k][1], throat[k][1] * 0.94, 0, 0, 24)
+		var b := _oval(throat[k + 1][0], throat[k + 1][1], throat[k + 1][1] * 0.94, 0, 0, 24)
+		for i in 24:
+			var q := PackedVector3Array([a[i], a[(i + 1) % 24], b[(i + 1) % 24], b[i]])
+			face(q, -Vector3(q[0].x, q[0].y, 0))
+	paint = GLOW
+	face(_oval(2.5, 0.42, 0.40, 0, 0, 24), Vector3.BACK)
+
+func _ship_wing(side: float) -> void:
+	paint = HULL
+	shine = 0.6
+	loft([_blade(side * 0.75, -0.06, -1.0, 2.05, 0.15), _blade(side * 1.45, -0.17, 0.15, 2.05, 0.10), _blade(side * 2.08, -0.29, 0.75, 2.2, 0.055)])
+	# A flap of darker metal and a line of light along the back.
+	paint = DARK
+	shine = 0.35
+	loft([_blade(side * 0.95, -0.09, 1.45, 2.18, 0.085), _blade(side * 1.95, -0.265, 1.60, 2.24, 0.055)])
+	paint = LAMP
+	shine = 0.0
+	loft([_blade(side * 1.0, -0.10, 2.17, 2.23, 0.02), _blade(side * 1.9, -0.257, 2.23, 2.29, 0.02)])
+	# The gun.
+	paint = DARK
+	skin([_oval(-0.2, 0.09, 0.09, side * 2.1, -0.30, 12), _oval(0.0, 0.15, 0.15, side * 2.1, -0.30, 12), _oval(2.0, 0.15, 0.15, side * 2.1, -0.30, 12), _oval(2.6, 0.06, 0.06, side * 2.1, -0.30, 12)])
+	paint = METAL
+	skin([_oval(-1.4, 0.045, 0.045, side * 2.1, -0.30, 10), _oval(-0.1, 0.055, 0.055, side * 2.1, -0.30, 10)])
+	skin([_oval(-1.45, 0.075, 0.075, side * 2.1, -0.30, 10), _oval(-1.15, 0.075, 0.075, side * 2.1, -0.30, 10)])
+	paint = LAMP
+	skin([_oval(0.35, 0.156, 0.156, side * 2.1, -0.30, 12), _oval(0.43, 0.156, 0.156, side * 2.1, -0.30, 12)])
 
 static func canopy() -> ArrayMesh:
 	var s := Shapes.new()
-	s.shine = 0.45
-	s.loft([_oval(-3.0, 0.08, 0.04, 0, 0.12), _oval(-2.0, 0.28, 0.24, 0, 0.26), _oval(-0.9, 0.32, 0.26, 0, 0.40), _oval(0.5, 0.12, 0.08, 0, 0.50)])
+	s.shine = 0.0
+	s.skin([_oval(-3.0, 0.06, 0.03, 0, 0.12, 16), _oval(-2.4, 0.22, 0.17, 0, 0.20, 16), _oval(-1.6, 0.32, 0.28, 0, 0.32, 16), _oval(-0.8, 0.31, 0.27, 0, 0.40, 16), _oval(0.2, 0.16, 0.12, 0, 0.50, 16)])
 	return s.done()
 
 ## A supply can: a six-sided drum with collars.

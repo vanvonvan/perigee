@@ -65,6 +65,8 @@ func _ready() -> void:
 		_start(true)
 		if _args.has("title"):
 			_to_title()
+		if _args.has("hull"):
+			sim.hull = float(_args.hull)
 		view.zoom = float(_args.get("zoom", "1"))
 		if _args.has("blur"):
 			view.focus.visible = float(_args.blur) > 0.0
@@ -110,6 +112,14 @@ func _stage(what: String) -> void:
 			sim._face(-sim.station.place.basis.z)
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 80.0)
 			_begin()
+		"rocks":
+			# Rocks blow up ahead, one after another.
+			bot = null
+			lesson = 99
+			_hands_off = true
+			for i in 6:
+				var r := sim._add_rock(sim.pos + sim.forward() * (170.0 + i * 60.0) + sim.basis() * Vector3((i % 3 - 1) * 26.0, 14.0 - i * 3.0, 0), Vector3.ZERO, 5.0 + i * 1.5)
+				get_tree().create_timer(0.35 + i * 0.12).timeout.connect(func(): sim.events.append({t = "boom", pos = r.pos, r = r.r, vel = Vector3.ZERO, kind = r.kind, points = 0}); sim.rocks.erase(r))
 		"drift":
 			sim.fuel = 1.0
 		"wreck":
@@ -444,11 +454,11 @@ func _capture(real: float) -> void:
 	if not _testing():
 		return
 	if _args.has("perf"):
-		if sim.time > 2.0:
+		if sim.time > float(_args.get("from", "2")):
 			_frames.append(real * 1000.0)
 			_gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
 			_cpu.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
-		if sim.time > 8.0 or sim.over():
+		if sim.time > float(_args.get("until", "8")) or sim.over():
 			_frames.sort()
 			_gpu.sort()
 			_cpu.sort()

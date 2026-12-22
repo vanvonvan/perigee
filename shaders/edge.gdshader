@@ -15,6 +15,7 @@ uniform float stripes = 0.0; // warning stripes, for gates
 uniform float metal = 0.0;   // 0 rock, 1 the ship's plating
 uniform float fade_from = 260.0;
 uniform float fade_to = 720.0;
+uniform bool cooling = false;  // wreckage: glows at first, then goes dark
 uniform bool instanced = false;
 varying vec4 info;
 varying vec3 local;
@@ -34,11 +35,13 @@ float noise(vec3 x) {
 
 void vertex() {
 	info = instanced ? INSTANCE_CUSTOM : vec4(0.0, 0.0, 0.0, 1.0);
+	if (cooling) info = vec4(0.0, 0.0, INSTANCE_CUSTOM.y, 1.0);
 	local = VERTEX;
 	dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 }
 
 void fragment() {
+	float cooled = cooling ? info.z : 0.0;
 	// Fading in: more and more of its points show. The distance blur smooths them.
 	if (info.w < 0.999 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w) discard;
 	float heat = info.x;
@@ -47,7 +50,8 @@ void fragment() {
 	float line = 1.0 - smoothstep(w, w + px * 1.4, UV.x);
 	float halo = exp(-UV.x / (edge_width * 5.0)) * 0.22;
 	float n = noise(local * grain) * 0.6 + noise(local * grain * 2.7) * 0.4;
-	vec3 c = mix(edge, gold, info.z);
+	float golden = cooling ? 0.0 : info.z;
+	vec3 c = mix(edge, gold, golden);
 	c = mix(c, hot, smoothstep(0.0, 0.45, heat));
 	float far = 1.0 - smoothstep(fade_from, fade_to, dist);
 	float beat = 1.0 + heat * 2.2 * (0.6 + 0.4 * sin(TIME * 26.0));
@@ -70,6 +74,7 @@ void fragment() {
 		float on = step(0.90, hash(floor(cell) + 0.5)) * step(max(f.y, f.z), 0.24);
 		lamps = mix(vec3(1.0, 0.75, 0.4), vec3(0.5, 0.85, 1.0), step(0.6, hash(floor(cell) + 7.0))) * on * windows;
 	}
-	vec3 veins = info.z * gold * smoothstep(0.56, 0.72, n) * 1.6;
+	vec3 veins = golden * gold * smoothstep(0.56, 0.72, n) * 1.6;
 	EMISSION = (stripes > 0.0 ? EMISSION : vec3(0.0)) + lamps + edge * rim * 0.35 + (c * (line + halo) * UV.y * edge_power * beat + c * heat * 0.10 + veins) * mix(0.10, 1.0, far) + vec3(0.8, 0.95, 1.0) * info.y * 1.5;
+	if (cooling) EMISSION = EMISSION * pow(1.0 - cooled, 4.0) * 2.5 + edge * smoothstep(0.45, 0.7, n) * pow(1.0 - cooled, 5.0) * 2.0;
 }
