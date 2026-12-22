@@ -10,6 +10,8 @@ var _rush := AudioStreamPlayer.new()
 var _music := AudioStreamPlayer.new()
 var _alarm_in := 0.0
 var _shots := 0
+var _echo := AudioEffectReverb.new()
+var _rib := 0
 
 func _ready() -> void:
 	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
@@ -19,14 +21,23 @@ func _ready() -> void:
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		w.loop_begin = 0
 		w.loop_end = int(w.get_length() * w.mix_rate)
+	# Sounds of the world go through their own bus, which echoes in the station.
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(1, "World")
+	_echo.room_size = 0.75
+	_echo.damping = 0.35
+	_echo.wet = 0.0
+	AudioServer.add_bus_effect(1, _echo)
 	var lim := AudioEffectHardLimiter.new()
 	AudioServer.add_bus_effect(0, lim)
 	for i in 14:
 		var p := AudioStreamPlayer.new()
+		p.bus = &"World"
 		add_child(p)
 		_flat.append(p)
 	for i in 18:
 		var p := AudioStreamPlayer3D.new()
+		p.bus = &"World"
 		p.unit_size = 70.0
 		p.attenuation_filter_cutoff_hz = 9000.0
 		p.attenuation_filter_db = -14.0
@@ -74,6 +85,22 @@ func show_events(s: Sim) -> void:
 			"shoved":
 				play("boom_mid1", 0.25 + e.force * 0.6, 0.5)
 				play("whoosh1", 0.3 + e.force * 0.5, 0.55)
+			"scrape":
+				play("chip", 0.35, randf_range(0.5, 0.8))
+			"hoop":
+				play("repair", 0.5, 1.0 + 0.06 * s.station.hoops.filter(func(h): return h.taken).size())
+			"door":
+				play("boom_mid2", 0.9, 0.8)
+				play("powerdown", 0.6, 1.8)
+			"smash":
+				play("boom_big", 0.9, 0.9)
+			"gate":
+				play("whoosh1", 0.8, 0.75)
+			"enter":
+				play("whoosh2", 1.0, 0.4)
+			"through":
+				play("boom_mid1", 0.6, 0.6)
+				play("win", 0.5, 1.5)
 			"near":
 				play_at("whoosh%d" % (randi() % 2 + 1), s.pos + s.basis().x * signf(e.side) * 26.0, 1.3, clampf(1.45 - e.r * 0.05, 0.6, 1.4) * randf_range(0.93, 1.07))
 			"hit":
@@ -95,6 +122,8 @@ func show_events(s: Sim) -> void:
 func step(s: Sim, dt: float, active: bool) -> void:
 	var flying := active and not s.over()
 	var dry := s.state == Sim.DRIFTING
+	if flying:
+		ribs(s)
 	var rush := clampf((s.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), 0.0, 1.0)
 	_ease(_engine, 0.26 if flying and not dry else 0.0, dt)
 	_engine.pitch_scale = clampf(s.speed / Sim.CRUISE, 0.5, 1.9)
@@ -106,6 +135,16 @@ func step(s: Sim, dt: float, active: bool) -> void:
 		if _alarm_in <= 0.0:
 			_alarm_in = 0.55 if dry else lerpf(0.7, 1.5, s.fuel / 25.0)
 			play("alarm", 0.26)
+
+## The ribs of the tunnel rush past with a beat of their own.
+func ribs(s: Sim) -> void:
+	_echo.wet = lerpf(_echo.wet, 0.28 if s.inside else 0.0, 0.08)
+	if not s.inside:
+		return
+	var n := int(s.station.along(s.pos) / 180.0)
+	if n != _rib:
+		_rib = n
+		play("whoosh2", 0.32, 1.5)
 
 func _ease(p: AudioStreamPlayer, to: float, dt: float) -> void:
 	p.volume_linear = lerpf(p.volume_linear, to, 1.0 - exp(-dt * 6.0))

@@ -21,7 +21,7 @@ func _init(shard: Mesh) -> void:
 	var sm := _sparks.process_material as ParticleProcessMaterial
 	sm.particle_flag_align_y = true
 	var streak := BoxMesh.new()
-	streak.size = Vector3(0.10, 2.2, 0.10)
+	streak.size = Vector3(0.08, 1.5, 0.08)
 	var hot := StandardMaterial3D.new()
 	hot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	hot.vertex_color_use_as_albedo = true
@@ -32,7 +32,7 @@ func _init(shard: Mesh) -> void:
 	var ramp := Gradient.new()
 	ramp.set_color(0, Color(1, 0.95, 0.8))
 	ramp.add_point(0.25, Color(1, 0.55, 0.15))
-	ramp.add_point(0.7, Color(0.8, 0.1, 0.12))
+	ramp.add_point(0.7, Color(0.85, 0.32, 0.05))
 	ramp.set_color(ramp.get_point_count() - 1, Color(0, 0, 0))
 	var tex := GradientTexture1D.new()
 	tex.gradient = ramp

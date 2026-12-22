@@ -26,6 +26,8 @@ const WAVE_SPEED := 260.0
 const PUSH_R := 480.0         # beyond the fire the wave can't burn, but it still pushes the ship
 const PUSH := 150.0           # how hard, right next to the blast
 const CAN_SAFE := 1.5         # seconds a new can can't be shot, so that a fuel rock's can survives
+const GUIDE := 2.0            # how strongly the tunnel turns the nose along itself
+const TUNNEL := 195.0         # the station carries the ship along, faster and for free
 const MAX_PITCH := 1.35
 const UNITS_PER_MILE := 10.0
 
@@ -89,6 +91,13 @@ var push := Vector3.ZERO     # how a blast is moving the ship
 var boosting := false
 var braking := false
 
+var refill := true           # tests of single things turn this off
+var level := 1
+var station: Station         # null when the flight has none
+var inside := false          # in the station's tunnel
+var tunnel_hits := 0
+var doors_opened := 0
+
 var planet_pos: Vector3
 var planet_r := 900.0
 var start_gap: float
@@ -116,13 +125,17 @@ var _cross_in := 4.0
 var _fuel_in := 5.0
 var _repair_in := 20.0
 
-func _init(seed_value: int, distance := 12500.0) -> void:
+func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	rng.seed = seed_value
+	level = level_
 	# The planet is off to one side, so that finding it is the first thing to do.
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
 	planet_pos = Vector3(side * 0.42, 0.10, -1.0).normalized() * (distance + planet_r)
 	start_gap = gap()
 	best_gap = start_gap
+	if level == 2:
+		var way := planet_pos.normalized()
+		station = Station.new(way * 3400.0, way)
 	for i in FIELD_N:
 		var p := _in_ball(FIELD_R)
 		if p.length() > 130.0:
@@ -155,7 +168,12 @@ func step(dt: float, c: Controls) -> void:
 	if over():
 		_step_after(dt)
 		return
+	var from := pos
 	_fly(dt, c)
+	if station:
+		_touch_station(from, dt)
+		if over():
+			return
 	_burn(dt)
 	if over():
 		return
@@ -184,6 +202,8 @@ func _fly(dt: float, c: Controls) -> void:
 	var want := BOOST if boosting else (BRAKE if braking else CRUISE)
 	if drifting:
 		want = 80.0
+	elif inside:
+		want = BOOST if boosting else (130.0 if braking else TUNNEL)
 	speed = lerpf(speed, want, 1.0 - exp(-dt * (0.35 if drifting else 2.6)))
 	var stick := c.stick.limit_length(1.0)
 	var rate := Vector2(1.45, 1.2)
@@ -196,6 +216,8 @@ func _fly(dt: float, c: Controls) -> void:
 	turn = turn.lerp(stick * rate, 1.0 - exp(-dt * 7.0))
 	yaw = wrapf(yaw - turn.x * dt, -PI, PI)
 	pitch = clampf(pitch + turn.y * dt, -MAX_PITCH, MAX_PITCH)
+	if inside:
+		_guide(dt)
 	pos += (velocity() + push) * dt
 	push *= exp(-dt * 2.4)
 	safe = maxf(0.0, safe - dt)
@@ -206,6 +228,8 @@ func _burn(dt: float) -> void:
 		drift_left -= dt
 		if drift_left <= 0.0:
 			_lose("OUT OF FUEL")
+		return
+	if inside:
 		return
 	var burn := 100.0 / FUEL_SECONDS
 	if boosting:
@@ -256,6 +280,11 @@ func _assist(from: Vector3, dir: Vector3) -> Vector3:
 			if worth > best:
 				best = worth
 				out = lead
+	if inside:
+		for g in station.gates:
+			var d := station.gate_spot(g) - from
+			if g.kind == Station.DOOR and not g.open and not g.broken and d.length() < 620.0 and d.angle_to(dir) < 0.05 + 12.0 / d.length():
+				return d.normalized()
 	return out
 
 func _move_bolts(dt: float) -> void:
@@ -274,6 +303,9 @@ func _move_bolts(dt: float) -> void:
 			if (d - move * k).length_squared() < reach * reach and k < hit_at:
 				hit = r
 				hit_at = k
+		if inside and _bolt_hits_station(b.pos, move):
+			bolts.remove_at(i)
+			continue
 		var can := _can_hit(b.pos, move) if hit == null else null
 		b.pos += move
 		if can != null:
@@ -340,6 +372,10 @@ func _move_waves(dt: float) -> void:
 				if r.pos.distance_to(w.pos) < w.r + r.r:
 					w.rocks += 1
 					_destroy(r)
+			if station:
+				for g in station.gates:
+					if g.kind == Station.DOOR and not g.open and station.gate_spot(g).distance_to(w.pos) < w.r:
+						_open(g)
 			for p: Pickup in pickups.duplicate():
 				if p.kind == FUEL and not p.pulled and p.age >= CAN_SAFE and p.pos.distance_to(w.pos) < w.r:
 					_blow_up(p)
@@ -377,6 +413,10 @@ func _move_rocks(dt: float) -> void:
 		if r.flash > 0.0:
 			r.flash = maxf(0.0, r.flash - dt * 7.0)
 		r.pos += r.vel * dt
+		if station and _rock_hits_station(r):
+			rocks.remove_at(i)
+			i -= 1
+			continue
 		var d := r.pos - pos
 		var d2 := d.length_squared()
 		if d2 > FIELD_R * FIELD_R * 1.1:
@@ -484,9 +524,196 @@ func _lose(why: String) -> void:
 	lost_to = why
 	events.append({t = "lost", pos = pos})
 
+# ---- the station ----
+
+func _touch_station(from: Vector3, dt: float) -> void:
+	var s := station.along(pos)
+	var was := station.along(from)
+	for h in station.hoops:
+		if not h.taken and pos.distance_to(h.pos) < 34.0:
+			h.taken = true
+			chain += 1.0
+			var worth := 30 * multiplier()
+			score += worth
+			events.append({t = "hoop", pos = h.pos, points = worth})
+	if s < -Station.MOUTH - 400.0 or s > Station.LONG + 400.0:
+		return
+	var q := station.off(pos)
+	var out := q.length()
+	var r := Station.inner(s)
+	var before := inside
+	if s > -Station.MOUTH and s < Station.LONG:
+		# Which side of the wall? Coming in at the lip, the nearer one.
+		if inside or out < (r + Station.outer(s)) * 0.5 and (was <= -Station.MOUTH or was >= Station.LONG):
+			inside = true
+			if out > r - 2.0:
+				_slide(s, q, r - 2.0, dt)
+			_cross_gates(was, s, station.off(from), station.off(pos))
+		elif out < Station.outer(s) + 2.0:
+			_bounce(station.place.basis * Vector3(q.x, q.y, 0.0).normalized(), Station.outer(s) + 2.0 - out)
+	else:
+		inside = false
+	if inside and not before:
+		events.append({t = "enter"})
+	elif before and not inside:
+		if s >= Station.LONG:
+			var worth := (500 + (500 if tunnel_hits == 0 else 0)) * multiplier()
+			score += worth
+			events.append({t = "through", points = worth, clean = tunnel_hits == 0})
+		else:
+			events.append({t = "left"})
+	if not inside:
+		for at: float in Station.RINGS:
+			var hub := Station.bend(at)
+			var l := station.place.affine_inverse() * pos
+			var flat := Vector2(l.x, l.y) - hub
+			var gap_ := Vector2(flat.length() - Station.RING_R, -l.z - at)
+			if gap_.length() < Station.RING_THICK + 2.0:
+				var n := gap_.normalized()
+				var side := flat.normalized() * n.x
+				_bounce(station.place.basis * Vector3(side.x, side.y, -n.y), Station.RING_THICK + 2.0 - gap_.length())
+
+## The tunnel carries the ship round its bends. Steering moves it off the
+## middle; letting go flies straight on.
+func _guide(dt: float) -> void:
+	var s := station.along(pos)
+	var f := station.place.basis.inverse() * forward()
+	var way := -1.0 if f.z < 0.0 else 1.0
+	var tilt := Station.slope(s) * -way if s > 0.0 else Vector2.ZERO
+	var want := (station.place.basis * Vector3(tilt.x, tilt.y, way)).normalized()
+	var k := 1.0 - exp(-dt * GUIDE)
+	yaw = lerp_angle(yaw, atan2(-want.x, -want.z), k)
+	pitch = lerpf(pitch, asin(want.y), k)
+
+## Along the tunnel's wall: sparks and a little damage, and the nose is turned
+## back the way the tunnel goes.
+func _slide(s: float, q: Vector2, limit: float, dt: float) -> void:
+	var n := q.normalized()
+	var b := Station.bend(s)
+	var l := n * limit + b
+	pos = station.place * Vector3(l.x, l.y, -s)
+	var f := station.place.basis.inverse() * forward()
+	var way := -1.0 if f.z < 0.0 else 1.0
+	var tilt := Station.slope(s) if s > 0.0 else Vector2.ZERO
+	var across := Vector2(f.x, f.y) / maxf(0.2, absf(f.z)) - tilt * -way
+	var outward := across.dot(n)
+	if outward > -0.10:
+		across -= n * (outward + 0.10)
+	across = across.limit_length(0.8) + tilt * -way
+	_face(station.place.basis * Vector3(across.x, across.y, way).normalized())
+	push = Vector3.ZERO
+	if safe <= 0.0 and calm <= 0.0:
+		var harm := 3.0 + clampf(outward, 0.0, 1.0) * 10.0
+		_hurt(harm, station.place.basis * Vector3(n.x, n.y, 0.0), true)
+		safe = 0.7
+	elif rng.randf() < dt * 25.0:
+		events.append({t = "scrape", pos = pos + station.place.basis * Vector3(n.x, n.y, 0.0) * 2.5})
+
+func _face(f: Vector3) -> void:
+	pitch = clampf(asin(clampf(f.y, -1.0, 1.0)), -MAX_PITCH, MAX_PITCH)
+	yaw = atan2(-f.x, -f.z)
+
+## Off the outside of the station.
+func _bounce(n: Vector3, deep: float) -> void:
+	pos += n * deep
+	var f := forward()
+	if f.dot(n) < 0.15:
+		_face((f - n * (f.dot(n) - 0.35)).normalized())
+	if safe <= 0.0 and calm <= 0.0:
+		_hurt(22.0, -n, false)
+
+func _hurt(harm: float, way: Vector3, graze: bool) -> void:
+	hull = maxf(0.0, hull - harm)
+	hits += 1
+	tunnel_hits += 1
+	safe = 0.9
+	chain = chain * 0.5 if graze else 0.0
+	events.append({t = "hit", pos = pos + way * SHIP_R, harm = harm, graze = graze, side = basis().x.dot(way)})
+	if hull <= 0.0:
+		_lose("SHIP DESTROYED")
+
+func _cross_gates(was: float, now: float, q0: Vector2, q1: Vector2) -> void:
+	for g in station.gates:
+		if (was - g.s) * (now - g.s) > 0.0 or was == now:
+			continue
+		var q := q0.lerp(q1, clampf((g.s - was) / (now - was), 0.0, 1.0))
+		var space := Station.room(g, q, time) - SHIP_R
+		var side := basis().x.dot(station.place.basis * Vector3(signf(q.x), 0, 0))
+		if space < 0.0:
+			g.broken = true
+			events.append({t = "smash", pos = station.spot(g.s, q), gate = g})
+			if safe <= 0.0 and calm <= 0.0:
+				_hurt(22.0, forward(), false)
+			if over():
+				return
+		else:
+			events.append({t = "gate", side = side})
+			if space < 7.0:
+				nears += 1
+				chain += 1.5
+				var worth := 40 * multiplier()
+				score += worth
+				events.append({t = "near", pos = pos, side = side, points = worth, r = 6.0})
+
+func _bolt_hits_station(at: Vector3, move: Vector3) -> bool:
+	var s0 := station.along(at)
+	var s1 := station.along(at + move)
+	for g in station.gates:
+		if s0 > g.s or s1 < g.s or g.open or g.broken:
+			continue
+		var p := at + move * ((g.s - s0) / maxf(0.01, s1 - s0))
+		var q := station.off(p)
+		if Station.room(g, q, time) > 0.0:
+			continue
+		if g.kind == Station.DOOR and q.length() < Station.CORE_R + 3.0:
+			g.hp -= 1
+			if g.hp <= 0:
+				_open(g)
+			else:
+				events.append({t = "chip", pos = p, r = 6.0})
+		else:
+			events.append({t = "scrape", pos = p})
+		return true
+	if s1 > 0.0 and s1 < Station.LONG and station.off(at + move).length() > Station.INNER:
+		events.append({t = "scrape", pos = at + move})
+		return true
+	return false
+
+func _open(g: Station.Gate) -> void:
+	g.open = true
+	doors_opened += 1
+	chain += 1.0
+	var worth := 100 * multiplier()
+	score += worth
+	events.append({t = "door", pos = station.gate_spot(g), points = worth})
+
+func _rock_hits_station(r: Rock) -> bool:
+	var s := station.along(r.pos)
+	if s < -Station.MOUTH - r.r or s > Station.LONG + r.r:
+		return false
+	if station.off(r.pos).length() > Station.outer(s) + r.r:
+		return false
+	if not inside and r.pos.distance_to(pos) < 600.0:
+		events.append({t = "boom", pos = r.pos, r = r.r, vel = Vector3.ZERO, kind = ROCK, points = 0})
+	return true
+
+## Puts out the station's cans as the ship gets near them.
+func _stock_station() -> void:
+	var s := station.along(pos)
+	for c in station.cans:
+		if not c.out and c.s - s < 620.0:
+			c.out = true
+			_add_pickup(station.spot(c.s, c.q), c.kind)
+
 # ---- filling space ----
 
 func _spawn(dt: float) -> void:
+	if inside:
+		_stock_station()
+		return
+	while refill and rocks.size() < FIELD_N - 60:      # the station used some up
+		var lost := _add_rock(pos, _in_ball(9.0), _size())
+		_recycle(lost)
 	var p := progress()
 	# Rocks close to the way ahead: these make the flying.
 	_path_in -= dt * speed / CRUISE

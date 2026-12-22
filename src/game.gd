@@ -2,6 +2,7 @@ extends Node3D
 ## Ties it together: the rules, the picture, the sound, the player's hands.
 
 const PIXELS := 3.0e6        # draw the 3D picture with at most this many, then scale it up
+const PIXELS_STATION := 2.6e6  # the tunnel's walls fill the screen and cost more
 const STEER_R := 0.40        # of the screen's height: the cursor this far out turns hardest
 
 var save_path := "user://settings.cfg"
@@ -17,7 +18,8 @@ var freeze := 0.0
 var hurt := 0.0
 var hurt_side := 0.0
 var end_age := 0.0
-var best := 0
+var best := {1: 0, 2: 0}
+var flight := 1
 var muted := false
 var invert := false
 var lesson := 0
@@ -92,6 +94,22 @@ func _stage(what: String) -> void:
 				for i in 14:
 					sim._add_rock(sim.pickups[0].pos + sim._in_ball(80.0), Vector3.ZERO, sim._size())
 				get_tree().create_timer(1.0).timeout.connect(func(): sim._blow_up(sim.pickups[0]))
+		"outside":
+			bot = null
+			lesson = 99
+			_hands_off = true
+			sim.pos = sim.station.place * Vector3(620.0, 260.0, 500.0)
+			sim._face((sim.station.place * Vector3(0, 0, -900.0) - sim.pos).normalized())
+			sim.rocks.clear()
+			_begin()
+		"station", "tunnel", "exit":
+			var at: float = {"station": -1500.0, "tunnel": 200.0, "exit": 2300.0}[what]
+			sim.pos = sim.station.spot(at + float(_args.get("s", "0")), Vector2(0, 0))
+			sim.best_gap = sim.gap()
+			sim.inside = at > 0.0
+			sim._face(-sim.station.place.basis.z)
+			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 80.0)
+			_begin()
 		"drift":
 			sim.fuel = 1.0
 		"wreck":
@@ -114,7 +132,7 @@ func _fit_window() -> void:
 ## Keeps very large screens fast. The words and gauges always stay sharp.
 func _fit_pixels() -> void:
 	var w := get_window().size
-	get_viewport().scaling_3d_scale = clampf(sqrt(PIXELS / maxf(1.0, w.x * w.y)), 0.6, 1.0)
+	get_viewport().scaling_3d_scale = clampf(sqrt((PIXELS_STATION if flight == 2 else PIXELS) / maxf(1.0, w.x * w.y)), 0.6, 1.0)
 
 func _testing() -> bool:
 	return _args.has("shots") or _args.has("perf")
@@ -123,7 +141,9 @@ func _load() -> void:
 	var c := ConfigFile.new()
 	if _testing() or c.load(save_path) != OK:
 		return
-	best = int(c.get_value("score", "best_1", 0))
+	for k: int in best:
+		best[k] = int(c.get_value("score", "best_%d" % k, 0))
+	flight = int(c.get_value("play", "flight", 1))
 	muted = bool(c.get_value("sound", "muted", false))
 	invert = bool(c.get_value("controls", "invert", false))
 	lesson = 99 if bool(c.get_value("play", "knows_how", false)) else 0
@@ -133,7 +153,9 @@ func _save() -> void:
 	if _testing():
 		return
 	var c := ConfigFile.new()
-	c.set_value("score", "best_1", best)
+	for k: int in best:
+		c.set_value("score", "best_%d" % k, best[k])
+	c.set_value("play", "flight", flight)
 	c.set_value("sound", "muted", muted)
 	c.set_value("controls", "invert", invert)
 	c.set_value("play", "knows_how", lesson >= 4)
@@ -141,13 +163,22 @@ func _save() -> void:
 
 func _to_title() -> void:
 	screen = "title"
-	sim = Sim.new(randi())
+	sim = Sim.new(randi(), 12500.0, flight)
+	_fit_pixels()
 	bot = Bot.new(0.9)
 	_begin()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
+func _pick(k: int) -> void:
+	if k != flight:
+		flight = k
+		_to_title()
+
 func _start(by_bot := false) -> void:
-	sim = Sim.new(int(_args.get("seed", "1")) if _testing() else randi())
+	if _args.has("flight"):
+		flight = int(_args.flight)
+	sim = Sim.new(int(_args.get("seed", "1")) if _testing() else randi(), 12500.0, flight)
+	_fit_pixels()
 	bot = Bot.new(float(_args.get("bot", "0.8"))) if by_bot else null
 	screen = "play"
 	cursor = get_viewport().get_visible_rect().size * 0.5
@@ -165,6 +196,7 @@ func _begin() -> void:
 	freeze = 0.0
 	view.begin(sim)
 	hud.sim = sim
+	hud.shown_flight = sim.level
 	hud.begin()
 
 func _pause(on: bool) -> void:
@@ -183,6 +215,10 @@ func _notification(what: int) -> void:
 
 func _input(e: InputEvent) -> void:
 	if e is InputEventMouseMotion:
+		if screen == "title":
+			for k: int in [1, 2]:
+				if hud.flight_box(k).has_point((e as InputEventMouseMotion).position):
+					_pick(k)
 		if screen == "play" and bot == null:
 			if (e as InputEventMouseMotion).relative.length() > 1.0:
 				_keys_steer = false
@@ -204,6 +240,14 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				go = true
+			KEY_1, KEY_LEFT:
+				if screen == "title":
+					_pick(1)
+				return
+			KEY_2, KEY_RIGHT:
+				if screen == "title":
+					_pick(2)
+				return
 			KEY_ESCAPE:
 				if screen == "end":
 					_to_title()
@@ -282,6 +326,7 @@ func _process(real: float) -> void:
 	hud.cursor = cursor
 	hud.end_age = end_age
 	hud.best = best
+	hud.flight = flight
 	hud.muted = muted
 	hud.invert = invert
 	hud.step(real)
@@ -315,6 +360,8 @@ func _advance(dt: float, real: float) -> void:
 					freeze = maxf(freeze, 0.03 if e.r < 10.0 else 0.06)
 			"fuel_boom":
 				freeze = maxf(freeze, 0.11)
+			"door":
+				freeze = maxf(freeze, 0.04)
 			"hit":
 				freeze = 0.09
 				hurt = 0.65 if e.graze else 1.0
@@ -347,8 +394,10 @@ func _advance(dt: float, real: float) -> void:
 
 func _finish() -> void:
 	screen = "end"
-	hud.new_best = int(sim.score) > best
-	best = maxi(best, int(sim.score))
+	hud.new_best = int(sim.score) > best[flight]
+	best[flight] = maxi(best[flight], int(sim.score))
+	if sim.state == Sim.ARRIVED and flight == 1:
+		flight = 2       # the next click flies on
 	_save()
 
 ## One thing at a time, and only until the player has done it.
@@ -356,6 +405,15 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 	lesson_age += dt
 	hud.prompt = ""
 	if bot:
+		return
+	if sim.inside and sim.doors_opened == 0:
+		for d in sim.station.gates:
+			var far := d.s - sim.station.along(sim.pos)
+			if d.kind == Station.DOOR and far > 0.0 and far < 620.0:
+				hud.prompt = "SHOOT THE RED CORE TO OPEN THE DOOR"
+				return
+	if sim.station and lesson >= 3 and sim.time < 7.0:
+		hud.prompt = "THE STATION IS A SHORTCUT: FAST, AND IT BURNS NO FUEL"
 		return
 	match lesson:
 		0:

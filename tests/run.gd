@@ -5,10 +5,10 @@ var passed := 0
 var failed := 0
 
 func _initialize() -> void:
-	# "-- bots 0.5" runs one bot; "-- rules" runs everything else.
+	# "-- bots 0.5 2" runs one bot on planet 2; "-- rules" runs everything else.
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 2 and args[0] == "bots":
-		play_bot(float(args[1]))
+	if args.size() == 3 and args[0] == "bots":
+		play_bot(float(args[1]), int(args[2]))
 		_done()
 		return
 	for m in get_method_list():
@@ -32,6 +32,7 @@ func ok(yes: bool, what: String) -> void:
 func empty(seed_value := 1) -> Sim:
 	var s := Sim.new(seed_value)
 	s.rocks.clear()
+	s.refill = false
 	s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
 	return s
 
@@ -273,6 +274,92 @@ func test_blast_moves_the_ship_unhurt() -> bool:
 	ok(not has(far, "shoved"), "a far blast isn't felt")
 	return true
 
+func station_sim(s_: float, q := Vector2.ZERO) -> Sim:
+	var s := Sim.new(1, 12500.0, 2)
+	s.rocks.clear()
+	s.refill = false
+	s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
+	s.pos = s.station.spot(s_, q)
+	s.best_gap = s.gap()
+	s.inside = s.station.holds(s.pos)
+	s._face(-s.station.place.basis.z)
+	return s
+
+func test_station_gates_can_all_be_passed() -> bool:
+	var st := Sim.new(1, 12500.0, 2).station
+	for g in st.gates:
+		if g.kind == Station.DOOR:
+			continue
+		for t in 20:
+			var room := -99.0
+			for i in 200:
+				var c := Vector2.from_angle(i * 2.4) * 36.0 * sqrt(i / 200.0)
+				room = maxf(room, Station.room(g, c, t * 0.37))
+			ok(room > 9.0, "gate at %d always leaves room (%.0f)" % [g.s, room])
+	return true
+
+func test_station_enter_and_leave() -> bool:
+	var s := station_sim(-300.0)
+	s.station.gates.clear()
+	var c := Sim.Controls.new()
+	run(s, c, 2.0)
+	ok(s.inside and has(s, "enter"), "flying at the mouth goes in")
+	var fuel := s.fuel
+	var stuck := 0.0
+	while s.inside and not s.over() and stuck < 40.0:
+		s.step(1.0 / 60.0, c)
+		stuck += 1.0 / 60.0
+	ok(not s.over() and has(s, "through"), "without steering the tunnel carries a ship through (hull %.0f)" % s.hull)
+	ok(s.hull > 70.0, "and hardly scratches it")
+	ok(s.fuel >= fuel, "the tunnel burns no fuel")
+	return true
+
+func test_station_walls() -> bool:
+	for boost in [false, true]:
+		var s := station_sim(300.0)
+		s.station.gates.clear()
+		var c := Sim.Controls.new()
+		c.stick = Vector2(1, 0)
+		c.boost = boost
+		for i in 180:
+			s.step(1.0 / 60.0, c)
+			var at := s.station.along(s.pos)
+			if at > 0.0 and at < Station.LONG and s.station.off(s.pos).length() > Station.inner(at):
+				ok(false, "the ship got through the wall at %d" % at)
+				return true
+		ok(s.tunnel_hits > 0, "steering into the wall costs hull")
+		ok(not s.over(), "but doesn't kill at once")
+	return true
+
+func test_station_from_outside() -> bool:
+	var s := station_sim(600.0, Vector2(130, 0))
+	ok(not s.inside, "beside the station isn't inside")
+	s._face((s.station.spot(700.0, Vector2.ZERO) - s.pos).normalized())
+	run(s, Sim.Controls.new(), 2.0)
+	ok(not s.inside and s.hits > 0 and s.hits < 4 and not s.over(), "the outside is solid: the ship bounces off (%d)" % s.hits)
+	s = station_sim(-900.0, Vector2(300, 0))
+	run(s, Sim.Controls.new(), 8.0)
+	ok(s.hits == 0 and not s.inside, "missing the entrance just flies past")
+	return true
+
+func test_station_doors_and_gates() -> bool:
+	var s := station_sim(700.0)
+	s.station.gates = s.station.gates.filter(func(g): return g.kind == Station.DOOR)
+	var door: Station.Gate = s.station.gates[0]
+	var c := Sim.Controls.new()
+	c.fire = true
+	c.aim = s.station.gate_spot(door)
+	for i in 60:
+		s._face((s.station.spot(s.station.along(s.pos) + 40.0, Vector2.ZERO) - s.pos).normalized())
+		c.aim = s.station.gate_spot(door)
+		s.step(1.0 / 60.0, c)
+	ok(door.open and s.doors_opened == 1, "shooting the core opens a door")
+	s = station_sim(960.0)
+	run(s, Sim.Controls.new(), 0.5)
+	ok(s.hits == 1 and s.station.gates[3].broken and has(s, "smash"), "a closed door is a crash")
+	ok(s.events.any(func(e): return e.t == "hit" and e.harm == 22.0) and not s.over(), "which hurts, but the ship breaks through")
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI
@@ -290,8 +377,8 @@ func test_arrival() -> bool:
 
 func test_doing_nothing_loses() -> bool:
 	var longest := 0.0
-	for i in 12:
-		var s := Sim.new(100 + i)
+	for i in 24:
+		var s := Sim.new(100 + i, 12500.0, 1 + i % 2)
 		while not s.over():
 			s.step(1.0 / 60.0, Sim.Controls.new())
 			s.events.clear()
@@ -301,17 +388,18 @@ func test_doing_nothing_loses() -> bool:
 	ok(longest < 45.0, "no input loses soon (%.0f s)" % longest)
 	return true
 
-## How often each kind of player should reach planet 1, in 10 flights.
-const EXPECT := {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}
+## How often each kind of player should reach each planet, in 10 flights.
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [2, 8], 0.5: [6, 10], 1.0: [8, 10]}}
 
-func play_bot(skill: float) -> void:
+func play_bot(skill: float, level: int) -> void:
 	var won := 0
 	var line := ""
 	for i in 10:
-		var s := Sim.new(200 + i)
+		var s := Sim.new(200 + i, 12500.0, level)
 		finish(s, Bot.new(skill, i))
 		if s.state == Sim.ARRIVED:
 			won += 1
-		line += " %s%.0fs/h%.0f/f%.0f/k%d/n%d/hit%d" % ["W" if s.state == Sim.ARRIVED else "L", s.time, s.hull, s.fuel, s.kills, s.nears, s.hits]
-	print("bot %.1f won %d of 10:%s" % [skill, won, line])
-	ok(won >= EXPECT[skill][0] and won <= EXPECT[skill][1], "bot %.1f won %d, expected %s" % [skill, won, EXPECT[skill]])
+		line += " %s%.0fs/h%.0f/f%.0f/k%d/n%d/hit%d/t%d/d%d" % ["W" if s.state == Sim.ARRIVED else "L", s.time, s.hull, s.fuel, s.kills, s.nears, s.hits, s.tunnel_hits, s.doors_opened]
+	print("planet %d bot %.1f won %d of 10:%s" % [level, skill, won, line])
+	var want: Array = EXPECT[level][skill]
+	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])

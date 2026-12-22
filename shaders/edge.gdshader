@@ -10,6 +10,8 @@ uniform vec3 gold : source_color = vec3(1.0, 0.66, 0.08);
 uniform float edge_width = 0.02;
 uniform float edge_power = 1.6;
 uniform float grain = 3.0;
+uniform float windows = 0.0; // small lit windows, for the station's outside
+uniform float stripes = 0.0; // warning stripes, for gates
 uniform float metal = 0.0;   // 0 rock, 1 the ship's plating
 uniform float fade_from = 260.0;
 uniform float fade_to = 720.0;
@@ -56,6 +58,18 @@ void fragment() {
 	ROUGHNESS = mix(0.62 + n * 0.25, 0.30 + panel * 0.15, metal);
 	METALLIC = mix(0.15, 0.55, metal);
 	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * metal;
+	if (stripes > 0.0) {
+		float band = smoothstep(0.42, 0.5, abs(fract((local.x + local.y) / 13.0) - 0.5) * 2.0 - 0.02);
+		ALBEDO = mix(ALBEDO, c * 0.5, band * stripes);
+		EMISSION = c * band * stripes * 0.22;
+	}
+	vec3 lamps = vec3(0.0);
+	if (windows > 0.0) {
+		vec3 cell = local / vec3(4.5, 4.5, 6.0);
+		vec3 f = abs(fract(cell) - 0.5);
+		float on = step(0.90, hash(floor(cell) + 0.5)) * step(max(f.y, f.z), 0.24);
+		lamps = mix(vec3(1.0, 0.75, 0.4), vec3(0.5, 0.85, 1.0), step(0.6, hash(floor(cell) + 7.0))) * on * windows;
+	}
 	vec3 veins = info.z * gold * smoothstep(0.56, 0.72, n) * 1.6;
-	EMISSION = edge * rim * 0.35 + (c * (line + halo) * UV.y * edge_power * beat + c * heat * 0.10 + veins) * mix(0.10, 1.0, far) + vec3(0.8, 0.95, 1.0) * info.y * 1.5;
+	EMISSION = (stripes > 0.0 ? EMISSION : vec3(0.0)) + lamps + edge * rim * 0.35 + (c * (line + halo) * UV.y * edge_power * beat + c * heat * 0.10 + veins) * mix(0.10, 1.0, far) + vec3(0.8, 0.95, 1.0) * info.y * 1.5;
 }

@@ -14,7 +14,9 @@ var camera: Camera3D
 var cursor := Vector2.ZERO
 var screen := "title"        # title, play, paused, end
 var end_age := 0.0
-var best := 0
+var best := {1: 0, 2: 0}
+var flight := 1              # chosen for the next click
+var shown_flight := 1        # the one on screen
 var new_best := false
 var muted := false
 var invert := false
@@ -59,6 +61,16 @@ func show_events() -> void:
 				_pop(e.pos, "FUEL BLAST +%d" % e.points, GOLD, 30)
 			"fuel_combo":
 				_say("%d ROCKS AT ONCE" % e.rocks, GOLD, 1.4)
+			"hoop":
+				_mark = 0.6
+			"enter":
+				_say("INTO THE STATION", CYAN, 1.4)
+			"door":
+				_pop(e.pos, "OPEN +%d" % e.points, GREEN, 30)
+			"smash":
+				_say("CRASHED THROUGH", RED, 1.0)
+			"through":
+				_say(("PERFECT! +%d" if e.clean else "THROUGH! +%d") % e.points, GREEN, 2.2)
 			"near":
 				_pop(sim.pos + sim.forward() * 30.0 + sim.basis().x * signf(e.side) * 11.0, "CLOSE! +%d" % e.points, CYAN, 24)
 			"pickup":
@@ -165,6 +177,21 @@ func _draw_cans() -> void:
 			draw_polyline(PackedVector2Array([c - Vector2(k.x * r * 0.5, 0), c, c - Vector2(0, k.y * r * 0.5)]), Color(tint, 0.9), 2.0, true)
 
 func _draw_goal() -> void:
+	if sim.inside:
+		_text(Vector2(size.x * 0.5, 62), "EXIT  %d MI" % maxi(0, int((Station.LONG - sim.station.along(sim.pos)) / Sim.UNITS_PER_MILE)), 30, CYAN, 0)
+		return
+	if sim.station and sim.station.along(sim.pos) < -Station.MOUTH:
+		var door := sim.station.spot(-Station.MOUTH, Vector2.ZERO)
+		if not camera.is_position_behind(door):
+			var p := camera.unproject_position(door)
+			var far := door.distance_to(sim.pos)
+			var r := clampf(42000.0 / far, 16.0, 130.0)
+			var dim := clampf((far - 250.0) / 400.0, 0.0, 1.0)
+			draw_arc(p, r, 0, TAU, 48, Color(CYAN, 0.9 * dim), 2.5, true)
+			_text(p + Vector2(0, -r - 12), "STATION  %d MI" % int(far / Sim.UNITS_PER_MILE), 20, Color(CYAN, dim), 0)
+		# One mark at a time: the planet is right behind the station here.
+		if (door - sim.pos).angle_to(sim.planet_pos - sim.pos) < 0.12:
+			return
 	var to := sim.planet_pos
 	var miles := int(sim.gap() / Sim.UNITS_PER_MILE)
 	var local := camera.global_transform.affine_inverse() * to
@@ -243,7 +270,7 @@ func _draw_radar(c: Vector2, r: float) -> void:
 		draw_line(c, c + Vector2(s * 0.70, -0.71 * flat) * r, Color(CYAN, 0.16), 1.0, true)
 	var inv := sim.basis().inverse()
 	for k in sim.rocks:
-		if k.r < 9.0 and k.heat <= 0.05:
+		if k.r < 9.0 and k.heat <= 0.05 or sim.inside:
 			continue
 		var d := inv * (k.pos - sim.pos)
 		if d.length() < 520.0:
@@ -251,6 +278,9 @@ func _draw_radar(c: Vector2, r: float) -> void:
 	for p in sim.pickups:
 		var d := inv * (p.pos - sim.pos) / 700.0
 		_blip(c, r, flat, d.limit_length(1.0), GOLD if p.kind == Sim.FUEL else GREEN, 5.0, 1)
+	if sim.station and not sim.inside and sim.station.along(sim.pos) < 0.0:
+		var d := inv * (sim.station.place.origin - sim.pos)
+		_blip(c, r, flat, d.normalized() * clampf(d.length() / 1500.0, 0.0, 1.0), CYAN, 6.0, 1)
 	var far := inv * (sim.planet_pos - sim.pos)
 	_blip(c, r, flat, far.normalized() * clampf(sim.gap() / 3000.0, 0.25, 1.0), VIOLET, 8.0, 2)
 	draw_colored_polygon(PackedVector2Array([c + Vector2(0, -9), c + Vector2(6, 6), c + Vector2(0, 3), c + Vector2(-6, 6)]), Color.WHITE)
@@ -307,8 +337,13 @@ func _draw_title() -> void:
 	_text(Vector2(mid, size.y * 0.27), "PERIGEE", 150, PALE, 0)
 	_text(Vector2(mid, size.y * 0.27 + 52), "You can't stop. Reach the planet.", 30, CYAN, 0, _plain)
 	_text(Vector2(mid, size.y * 0.27 + 118), "CLICK TO FLY", 38, Color(GOLD, 0.75 + 0.25 * sin(_t * 4.0)), 0)
-	if best > 0:
-		_text(Vector2(mid, size.y * 0.27 + 154), "BEST  %s" % _commas(best), 22, PALE, 0)
+	for k: int in [1, 2]:
+		var box := flight_box(k)
+		var on := k == flight
+		draw_rect(box, Color(0.02, 0.05, 0.11, 0.8 if on else 0.5))
+		draw_rect(box, Color(CYAN if on else PALE, 1.0 if on else 0.25), false, 2.0)
+		_text(box.position + Vector2(box.size.x * 0.5, 32), ["FIRST PLANET", "THE STATION"][k - 1], 24, PALE if on else Color(PALE, 0.6), 0)
+		_text(box.position + Vector2(box.size.x * 0.5, 58), "BEST  %s" % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.5), 0, _plain)
 	draw_rect(Rect2(0, size.y - 104, size.x, 104), Color(0.01, 0.02, 0.05, 0.6))
 	var cells := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON", "boost"], ["SPACE", "slow down"], ["ESC", "pause"]]
 	for i in cells.size():
@@ -316,6 +351,9 @@ func _draw_title() -> void:
 		_text(Vector2(x, size.y - 68), cells[i][0], 20, CYAN, 0)
 		_text(Vector2(x, size.y - 44), cells[i][1], 20, PALE, 0, _plain)
 	_options(size.y - 16)
+
+func flight_box(k: int) -> Rect2:
+	return Rect2(size.x * 0.5 + (-270.0 if k == 1 else 10.0), size.y * 0.27 + 140.0, 260.0, 72.0)
 
 func _options(y: float) -> void:
 	_text(Vector2(size.x * 0.5, y), "M  sound %s        I  up and down %s        F  full screen        Q  quit" % ["off" if muted else "on", "swapped" if invert else "normal"], 17, Color(PALE, 0.65), 0, _plain)
@@ -348,6 +386,6 @@ func _draw_end() -> void:
 	else:
 		_text(Vector2(mid.x, mid.y - 84), "in %d seconds" % int(sim.time), 28, Color(PALE, a), 0, _plain)
 	_text(Vector2(mid.x, mid.y + 6), _commas(int(sim.score)), 72, Color(PALE, a), 0)
-	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else "BEST  %s" % _commas(best), 22, Color(GOLD if new_best else PALE, a), 0)
+	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else "BEST  %s" % _commas(best[shown_flight]), 22, Color(GOLD if new_best else PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)
-	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)
+	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN" if flight == shown_flight else "CLICK FOR THE NEXT PLANET", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)

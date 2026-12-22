@@ -35,8 +35,9 @@ func button(b: MouseButton, down: bool) -> void:
 
 func mouse(at: Vector2) -> void:
 	var e := InputEventMouseMotion.new()
-	e.position = at
-	e.global_position = at
+	# Events come in window pixels; the window is smaller than the canvas here.
+	e.position = root.get_final_transform() * at
+	e.global_position = e.position
 	e.relative = Vector2(5, 5)
 	Input.parse_input_event(e)
 	await wait(2)
@@ -53,6 +54,14 @@ func play() -> void:
 	root.add_child(game)
 	await wait(5)
 	ok(game.screen == "title", "starts on the title")
+	await mouse(game.hud.flight_box(2).get_center())
+	ok(game.flight == 2 and game.sim.station != null, "pointing at the station picks it")
+	await key(KEY_1)
+	ok(game.flight == 1 and game.sim.station == null, "1 picks the first planet")
+	await key(KEY_2)
+	ok(game.flight == 2, "2 picks the station")
+	await mouse(game.hud.flight_box(1).get_center())
+	ok(game.flight == 1, "pointing at the first planet picks it")
 	await button(MOUSE_BUTTON_LEFT, true)
 	ok(game.screen == "play", "a click starts")
 	await wait(5)
@@ -94,11 +103,12 @@ func play() -> void:
 	game.sim.pitch = 0.0
 	await wait(30)
 	ok(game.screen == "end" and game.sim.state == Sim.ARRIVED, "reaching the planet ends the flight")
-	ok(game.best > 0, "the best score is kept")
+	ok(game.best[1] > 0, "the best score is kept")
 	var c := ConfigFile.new()
-	ok(c.load(save) == OK and c.get_value("score", "best_1") == game.best, "and saved")
+	ok(c.load(save) == OK and c.get_value("score", "best_1") == game.best[1], "and saved")
 	await key(KEY_R)
 	ok(game.screen == "play" and game.sim.state == Sim.FLYING, "R starts again")
+	ok(game.sim.level == 2 and game.sim.station != null, "after the first planet comes the station")
 	game.sim.rocks.clear()
 	game.sim.hull = 1.0
 	game.sim._add_rock(game.sim.pos + game.sim.forward() * 20.0, Vector3.ZERO, 5.0)

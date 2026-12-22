@@ -7,6 +7,11 @@ const HEAT := Color(1.0, 0.42, 0.14)
 const GOLD := Color(1.0, 0.72, 0.15)
 const GREEN := Color(0.2, 1.0, 0.5)
 const SHAPES := 6
+## For each planet: its dark, middle and light colours, its air, and two for the sky.
+const LOOKS := {
+	1: [Color(0.03, 0.10, 0.20), Color(0.07, 0.42, 0.50), Color(0.86, 0.80, 0.70), Color(0.25, 0.85, 1.0), Color(0.34, 0.09, 0.46), Color(0.03, 0.27, 0.42)],
+	2: [Color(0.16, 0.04, 0.05), Color(0.62, 0.22, 0.10), Color(0.95, 0.78, 0.52), Color(1.0, 0.55, 0.30), Color(0.07, 0.16, 0.48), Color(0.03, 0.36, 0.34)],
+}
 const DUST := 1100
 
 var camera := Camera3D.new()
@@ -32,6 +37,7 @@ var _pickups: Array[Node3D] = []
 var _waves: Array[MeshInstance3D] = []
 var _later: Array[Dictionary] = []      # explosions still to come
 var flash := 0.0
+var _air: Array[ShaderMaterial] = []
 var _sway := Vector3.ZERO        # the ship is thrown first, the camera follows
 var _roll := 0.0
 var _roll_speed := 0.0
@@ -40,6 +46,10 @@ var _cam_basis := Basis.IDENTITY
 var _bank := 0.0
 var _clock := 0.0
 var _env: Environment
+var _sun := DirectionalLight3D.new()
+var _planet_mat: ShaderMaterial
+var _station: StationView
+var _indoors := 0.0
 
 func _ready() -> void:
 	_make_space()
@@ -139,7 +149,8 @@ func _make_space() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = _env
 	add_child(we)
-	var sun := DirectionalLight3D.new()
+	var sun := _sun
+	sun.light_cull_mask = 1      # the tunnel is on layer 2
 	sun.light_color = Color(1.0, 0.9, 0.78)
 	sun.light_energy = 3.4
 	sun.look_at_from_position(Vector3.ZERO, -SUN)
@@ -155,6 +166,9 @@ func _make_space() -> void:
 		var mat := _shader(k[0])
 		mat.set_shader_parameter("sun", SUN.normalized())
 		_mesh(ball, mat, _planet).scale = Vector3.ONE * k[1]
+		if k[0] == "planet":
+			_planet_mat = mat
+		_air.append(mat)
 	_mesh(Shapes.ring(1.42, 2.35), _shader("ring"), _planet).rotation = Vector3(0.36, 0, 0.42)
 	# Dust.
 	var mm := MultiMesh.new()
@@ -195,6 +209,21 @@ func begin(s: Sim) -> void:
 	ship.visible = true
 	_planet.position = s.planet_pos
 	_planet.scale = Vector3.ONE * s.planet_r
+	var look: Array = LOOKS[s.level]
+	for i in 3:
+		_planet_mat.set_shader_parameter(["dark", "mid", "light"][i], look[i])
+	for m in _air:
+		m.set_shader_parameter("air", look[3])
+	var sky := _env.sky.sky_material as ShaderMaterial
+	sky.set_shader_parameter("tint_a", look[4])
+	sky.set_shader_parameter("tint_b", look[5])
+	if _station:
+		_station.queue_free()
+		_station = null
+	_indoors = 0.0
+	if s.station:
+		_station = StationView.new(s.station, _edges, _shader)
+		add_child(_station)
 	for p in _pickups:
 		p.queue_free()
 	_pickups.clear()
@@ -229,6 +258,19 @@ func show_events(s: Sim) -> void:
 			"shoved":
 				shake = maxf(shake, 0.35 + e.force * 0.8)
 				_roll_speed -= signf(e.side) * e.force * 13.0
+			"scrape":
+				_blast(e.pos, 0.5, s.velocity() * 0.5, GOLD)
+			"door":
+				_blast(e.pos, 9.0, Vector3.ZERO, Color(1.0, 0.3, 0.3))
+				shake = maxf(shake, 0.4)
+			"smash":
+				# Small ones, off to the sides: the way ahead has to stay visible.
+				for i in 4:
+					var out := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized()
+					_blast(e.pos + out * 16.0, 1.6, s.velocity() * 0.5, GOLD)
+			"through":
+				flash = 1.0
+				shake = maxf(shake, 0.5)
 			"near":
 				shake = maxf(shake, 0.28)
 			"hit":
@@ -269,6 +311,19 @@ func step(s: Sim, dt: float, real: float) -> void:
 		b.step(dt)
 	_show_ship(s, dt)
 	_show_camera(s, dt, real)
+	if _station:
+		_station.step(s, dt, camera.position)
+	# The sun doesn't shine through the station's walls.
+	_indoors = move_toward(_indoors, 1.0 if s.inside else 0.0, dt * 3.0)
+	_sun.light_energy = 3.4 * (1.0 - _indoors)
+	_env.ambient_light_energy = lerpf(0.55, 0.40, _indoors)
+
+## In the tunnel only the rocks beyond its ends can be seen.
+static func hidden_by_walls(s: Sim, r: Sim.Rock) -> bool:
+	if not s.inside:
+		return false
+	var at := s.station.along(r.pos)
+	return at > -Station.MOUTH and at < Station.LONG
 
 func _show_rocks(s: Sim) -> void:
 	var used := [0, 0, 0, 0, 0, 0]
@@ -278,7 +333,7 @@ func _show_rocks(s: Sim) -> void:
 		# Never let a rock swallow the camera.
 		if r.pos.distance_squared_to(camera.position) < pow(r.r * 1.35 + 2.0, 2.0):
 			continue
-		if n >= 260:
+		if n >= 260 or hidden_by_walls(s, r):
 			continue
 		used[r.shape] = n + 1
 		# New rocks fade in at their full size. Growing would look like rushing
@@ -385,6 +440,13 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
 	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))
 	camera.transform = Transform3D(b, s.pos - _sway + _cam_basis * (Vector3(0, 3.6, 15.0 + rush * 2.5) * zoom if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
+	if s.inside:
+		# Keep the camera within the walls.
+		var at := s.station.along(camera.position)
+		var q := s.station.off(camera.position)
+		var most := Station.inner(at) - 5.0
+		if at > -Station.MOUTH and at < Station.LONG and q.length() > most:
+			camera.position = s.station.spot(at, q.limit_length(most))
 	_dust.set_shader_parameter("eye", camera.position)
 	_dust.set_shader_parameter("velocity", s.velocity())
 	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))

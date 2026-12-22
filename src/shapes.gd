@@ -184,3 +184,214 @@ static func ring(inner: float, outer: float, parts := 160) -> ArrayMesh:
 			t.set_uv(Vector2(v[1], 0.0))
 			t.add_vertex(v[0])
 	return t.commit()
+
+# ---- the station ----
+
+static func _circle(st: Station, s: float, r: float, sides: int, turn := 0.0) -> PackedVector3Array:
+	var b := Station.bend(s)
+	var p := PackedVector3Array()
+	for i in sides:
+		var a := TAU * (i + 0.5) / sides + turn
+		p.append(Vector3(b.x + cos(a) * r, b.y + sin(a) * r, -s))
+	return p
+
+## A pipe wall along the station; `inward` faces are seen from inside.
+func _pipe(a: PackedVector3Array, b: PackedVector3Array, mid: Vector3, inward: bool) -> void:
+	for k in a.size():
+		var j := (k + 1) % a.size()
+		var q := PackedVector3Array([a[k], a[j], b[j], b[k]])
+		var out := (q[0] + q[1] + q[2] + q[3]) * 0.25 - mid
+		out.z = 0.0
+		face(q, -out if inward else out)
+
+static func _mid(s: float) -> Vector3:
+	var b := Station.bend(s)
+	return Vector3(b.x, b.y, -s)
+
+## Everything solid you see from inside: walls, ribs and pipes.
+static func tunnel(st: Station) -> ArrayMesh:
+	var m := Shapes.new()
+	var step := 45.0
+	var n := int(Station.LONG / step)
+	for i in n:
+		var s := i * step
+		var e := s + step
+		m.shine = 0.35
+		m._pipe(_circle(st, s, Station.INNER + 3.0, 12), _circle(st, e, Station.INNER + 3.0, 12), _mid(s + step * 0.5), true)
+		# A rib at each joint.
+		m.shine = 1.0 if i % 4 == 0 else 0.45
+		var w := 5.0 if i % 4 == 0 else 2.2
+		var r := Station.INNER + (0.0 if i % 4 == 0 else 1.4)
+		m._pipe(_circle(st, s, r, 12), _circle(st, s + w, r, 12), _mid(s), true)
+		for z: float in [s, s + w]:
+			var a := _circle(st, z, r, 12)
+			var b := _circle(st, z, Station.INNER + 3.2, 12)
+			for k in 12:
+				var j := (k + 1) % 12
+				m.face(PackedVector3Array([a[k], a[j], b[j], b[k]]), Vector3(0, 0, 1 if z == s else -1))
+		# Raised boxes on some of the walls.
+		m.shine = 0.5
+		for k in 12:
+			if (i * 7 + k * 5) % 11 < 3:
+				var a0 := TAU * k / 12.0
+				var rings: Array = []
+				for z: float in [s + 11.0, s + 37.0]:
+					var c := _mid(z)
+					var u := Vector3(cos(a0), sin(a0), 0)
+					var v := Vector3(-sin(a0), cos(a0), 0)
+					var ring := PackedVector3Array()
+					for o: Vector2 in [Vector2(-6, 3), Vector2(6, 3), Vector2(5, -1.6), Vector2(-5, -1.6)]:
+						ring.append(c + v * o.x + u * (Station.INNER * 0.985 + o.y))
+					rings.append(ring)
+				m.loft(rings)
+	# The funnel in front.
+	m.shine = 1.0
+	for i in 4:
+		var s0 := -Station.MOUTH * (i + 1) / 4.0
+		var s1 := -Station.MOUTH * i / 4.0
+		m._pipe(_circle(st, s0, Station.inner(s0), 12), _circle(st, s1, Station.inner(s1) + (3.0 if i == 0 else 0.0), 12), _mid(s0), true)
+	return m.done()
+
+## The strips of light along the tunnel and on its ribs. UV.x is how far along.
+static func tunnel_lights(st: Station) -> ArrayMesh:
+	var t := SurfaceTool.new()
+	t.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var quad := func(p: Array, s0: float, s1: float, kind: float) -> void:
+		for v: Array in [[p[0], s0], [p[1], s0], [p[2], s1], [p[0], s0], [p[2], s1], [p[3], s1]]:
+			t.set_uv(Vector2(v[1], kind))
+			t.add_vertex(v[0])
+	for i in int(Station.LONG / 15.0):
+		var s0 := i * 15.0
+		var s1 := s0 + 15.0
+		for k: int in [1, 5, 9]:
+			var a := TAU * k / 12.0 + PI / 12.0
+			var u := Vector3(cos(a), sin(a), 0) * (Station.INNER * 0.985)
+			var v := Vector3(-sin(a), cos(a), 0) * 0.55
+			quad.call([_mid(s0) + u - v, _mid(s0) + u + v, _mid(s1) + u + v, _mid(s1) + u - v], s0, s1, 0.0)
+	for i in range(0, int(Station.LONG / 45.0), 4):
+		var s := i * 45.0
+		var a := _circle(st, s + 1.6, Station.INNER - 0.25, 12)
+		var b := _circle(st, s + 3.4, Station.INNER - 0.25, 12)
+		for k in 12:
+			var j := (k + 1) % 12
+			quad.call([a[k], a[j], b[j], b[k]], s, s, 1.0)
+	# The lip of the mouth, and the exit.
+	for z: Array in [[-Station.MOUTH, Station.MOUTH_R + 1.0], [Station.LONG, Station.INNER + 2.0]]:
+		var a := _circle(st, z[0] - 1.5, z[1], 12)
+		var b := _circle(st, z[0] - 1.5, z[1] + 5.0, 12)
+		for k in 12:
+			var j := (k + 1) % 12
+			quad.call([a[k], a[j], b[j], b[k]], z[0], z[0], 2.0)
+	return t.commit()
+
+## The outside: hull, wheels with spokes, wings of solar panels, masts.
+static func hull(st: Station) -> ArrayMesh:
+	var m := Shapes.new()
+	var at := [-Station.MOUTH, -60.0, 0.0]
+	var s := 0.0
+	var k := 0
+	while s < Station.LONG:
+		s = minf(Station.LONG, s + [120.0, 14.0, 60.0, 14.0][k % 4])
+		at.append(s)
+		k += 1
+	m.shine = 0.5
+	for i in at.size() - 1:
+		var r0: float = Station.outer(at[i])
+		var r1: float = Station.outer(at[i + 1])
+		var bulge := 0.0
+		if i > 2 and i % 4 == 0:
+			bulge = 5.0
+		m._pipe(_circle(st, at[i], r0 + bulge, 16), _circle(st, at[i + 1], r1 + bulge, 16), _mid((at[i] + at[i + 1]) * 0.5), false)
+		if bulge > 0.0:
+			for e: Array in [[at[i], 1], [at[i + 1], -1]]:
+				var a := _circle(st, e[0], r0 - 1.0, 16)
+				var b := _circle(st, e[0], r0 + bulge, 16)
+				for j in 16:
+					m.face(PackedVector3Array([a[j], a[(j + 1) % 16], b[(j + 1) % 16], b[j]]), Vector3(0, 0, e[1]))
+	# Both ends: from the inner wall to the outer.
+	for z: Array in [[-Station.MOUTH, 1.0], [Station.LONG, -1.0]]:
+		var a := _circle(st, z[0], Station.inner(z[0]), 48)
+		var b := _circle(st, z[0], Station.outer(z[0]), 48)
+		for j in 48:
+			m.shine = 0.0
+			m.face(PackedVector3Array([a[j], a[(j + 1) % 48], b[(j + 1) % 48], b[j]]), Vector3(0, 0, z[1]))
+	# Solar wings.
+	m.shine = 1.0
+	for z: float in [360.0, 1385.0, 2380.0]:
+		for side: float in [-1.0, 1.0]:
+			for part in 3:
+				var c := _mid(z) + Vector3(side * (110.0 + part * 78.0), 0, 0)
+				var rings: Array = []
+				for x: float in [-36.0, 36.0]:
+					rings.append(PackedVector3Array([c + Vector3(x, 1.2, -70), c + Vector3(x, 1.2, 70), c + Vector3(x, -1.2, 70), c + Vector3(x, -1.2, -70)]))
+				m.loft(rings)
+	return m.done()
+
+## A big wheel round the station, turning on four spokes.
+static func wheel() -> ArrayMesh:
+	var m := Shapes.new()
+	m.shine = 0.7
+	var parts := 40
+	for i in parts:
+		var rings: Array = []
+		for k in 2:
+			var a := TAU * (i + k) / parts
+			var u := Vector3(cos(a), sin(a), 0)
+			var ring := PackedVector3Array()
+			for j in 6:
+				var b := TAU * (j + 0.5) / 6.0
+				ring.append(u * (Station.RING_R + cos(b) * Station.RING_THICK) + Vector3(0, 0, sin(b) * Station.RING_THICK))
+			rings.append(ring)
+		var mid: Vector3 = Vector3(cos(TAU * (i + 0.5) / parts), sin(TAU * (i + 0.5) / parts), 0) * Station.RING_R
+		for j in 6:
+			var jj := (j + 1) % 6
+			var q := PackedVector3Array([rings[0][j], rings[0][jj], rings[1][jj], rings[1][j]])
+			m.face(q, (q[0] + q[1] + q[2] + q[3]) * 0.25 - mid)
+	for i in 4:
+		var u := Vector3(cos(TAU * i / 4.0), sin(TAU * i / 4.0), 0)
+		var v := Vector3(-u.y, u.x, 0)
+		var rings: Array = []
+		for r: float in [Station.OUTER, Station.RING_R - Station.RING_THICK]:
+			rings.append(PackedVector3Array([u * r + v * 4 + Vector3(0, 0, 4), u * r - v * 4 + Vector3(0, 0, 4), u * r - v * 4 - Vector3(0, 0, 4), u * r + v * 4 - Vector3(0, 0, 4)]))
+		m.loft(rings)
+	return m.done()
+
+## The solid part of a gate, round (0, 0). A door gives one of its two leaves.
+static func gate(g: Station.Gate) -> ArrayMesh:
+	var m := Shapes.new()
+	var r := Station.INNER + 2.0
+	match g.kind:
+		Station.BEAM:
+			var rings: Array = []
+			for y: float in [-r, r]:
+				rings.append(PackedVector3Array([Vector3(-g.wide, y, 3), Vector3(g.wide, y, 3), Vector3(g.wide, y, -3), Vector3(-g.wide, y, -3)]))
+			m.loft(rings)
+		Station.HALF, Station.DOOR:
+			# The part of the circle beyond a line, as a thick plate.
+			var from := g.wide if g.kind == Station.HALF else 0.0
+			var half := acos(clampf(from / r, -1.0, 1.0))
+			var front := PackedVector3Array()
+			for i in 13:
+				var a := lerpf(-half, half, i / 12.0)
+				front.append(Vector3(cos(a) * r, sin(a) * r, 3))
+			var back := PackedVector3Array()
+			for v in front:
+				back.append(v - Vector3(0, 0, 6))
+			m.loft([front, back])
+		Station.HOLE:
+			var n := 24
+			for z: float in [3.0, -3.0]:
+				for i in n:
+					var a := TAU * i / n
+					var b := TAU * (i + 1) / n
+					var c := Vector3(g.at.x, g.at.y, z)
+					var o := Vector3(0, 0, z)
+					m.shine = 0.0
+					m.face(PackedVector3Array([c + Vector3(cos(a), sin(a), 0) * g.wide, c + Vector3(cos(b), sin(b), 0) * g.wide, o + Vector3(cos(b), sin(b), 0) * r, o + Vector3(cos(a), sin(a), 0) * r]), Vector3(0, 0, z))
+			m.shine = 1.0
+			for i in n:
+				var a := Vector3(cos(TAU * i / n), sin(TAU * i / n), 0) * g.wide + Vector3(g.at.x, g.at.y, 0)
+				var b := Vector3(cos(TAU * (i + 1) / n), sin(TAU * (i + 1) / n), 0) * g.wide + Vector3(g.at.x, g.at.y, 0)
+				var z := Vector3(0, 0, 3)
+				m.face(PackedVector3Array([a + z, b + z, b - z, a - z]), Vector3(g.at.x, g.at.y, 0) - a)
+	return m.done()

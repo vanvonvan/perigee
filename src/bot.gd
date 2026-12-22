@@ -28,9 +28,21 @@ func play(s: Sim, dt: float) -> Sim.Controls:
 func _decide(s: Sim) -> void:
 	var b := s.basis()
 	var goal := s.planet_pos
+	if s.inside:
+		_tunnel(s)
+		return
+	if s.station:
+		var at := s.station.along(s.pos)
+		var line := Vector2((s.station.place.affine_inverse() * s.pos).x, (s.station.place.affine_inverse() * s.pos).y).length()
+		if at < -Station.MOUTH:
+			# Line up first, then go in.
+			goal = s.station.place * Vector3(0, 0, maxf(60.0, -at - 330.0) if line > 14.0 else -200.0)
 	# Fetch fuel or repairs when needed and in front.
 	var best := 700.0
+	var lining_up := goal != s.planet_pos and s.fuel > 20.0
 	for p in s.pickups:
+		if lining_up:
+			break
 		var need := s.fuel < 72.0 if p.kind == Sim.FUEL else s.hull < 75.0
 		var d := p.pos - s.pos
 		if need and d.normalized().dot(-b.z) > 0.5 and d.length() < best:
@@ -61,6 +73,37 @@ func _decide(s: Sim) -> void:
 				break
 	_controls.stick = want
 	_controls.boost = false
+
+## Through the station: find a clear place in the next gate and head for it.
+func _tunnel(s: Sim) -> void:
+	var st := s.station
+	var here := st.along(s.pos)
+	var q := st.off(s.pos)
+	var next: Station.Gate = null
+	for g in st.gates:
+		if g.s > here + 4.0 and not g.open and not g.broken:
+			next = g
+			break
+	var goal := Vector2.ZERO
+	var ahead := 85.0
+	_controls.fire = false
+	if next and next.s - here < 330.0:
+		ahead = clampf(next.s - here, 25.0, 110.0)
+		var when := s.time + (next.s - here) / s.speed
+		if next.kind == Station.DOOR:
+			_controls.aim = st.gate_spot(next) + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * lerpf(9.0, 2.0, skill)
+			_controls.fire = true
+		else:
+			var best := 1e9
+			for i in 40:
+				var c := Vector2.from_angle(i * 2.4) * 33.0 * sqrt(i / 40.0)
+				var space := Station.room(next, c, when)
+				var cost := c.distance_to(q) + maxf(0.0, 10.0 - space) * 12.0
+				if cost < best:
+					best = cost
+					goal = c
+			goal += Vector2(rng.randfn(), rng.randfn()) * lerpf(7.0, 1.0, skill)
+	_controls.stick = (_toward(s.basis(), st.spot(here + ahead, goal) - s.pos) * 2.0).limit_length(1.0)
 
 func _aim_at(s: Sim, r: Sim.Rock) -> void:
 	var dist := r.pos.distance_to(s.pos)
