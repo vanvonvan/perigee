@@ -154,7 +154,7 @@ func _round_steel(s: Sim, goal: Vector3) -> Vector3:
 			continue
 		near.append(r)
 		var when := along / s.speed
-		if (d + r.vel * when - way * along).length() < r.r + room and (first == null or along < (first.pos - s.pos).dot(way)):
+		if (_later(r, when) - s.pos - way * along).length() < r.r + room and (first == null or along < (first.pos - s.pos).dot(way)):
 			first = r
 	if first == null:
 		return goal
@@ -167,11 +167,16 @@ func _round_steel(s: Sim, goal: Vector3) -> Vector3:
 		var at := s.pos + way * far + (right * cos(i * 2.4) + up * sin(i * 2.4)) * 120.0 * sqrt((i + 1) / 48.0)
 		var cost := at.distance_to(s.pos + s.forward() * far)
 		for r in near:
-			cost += maxf(0.0, r.r + room + 2.0 - at.distance_to(r.pos + r.vel * far / s.speed)) * 25.0
+			cost += maxf(0.0, r.r + room + 2.0 - at.distance_to(_later(r, far / s.speed))) * 25.0
 		if cost < least:
 			least = cost
 			best = at
 	return best
+
+static func _later(r: Sim.Rock, t: float) -> Vector3:
+	if r.wheel == Vector3.ZERO:
+		return r.pos + r.vel * t
+	return r.hub + (r.pos - r.hub).rotated(r.wheel.normalized(), r.wheel.length() * t)
 
 func _aim_at(s: Sim, r: Sim.Rock) -> void:
 	var dist := r.pos.distance_to(s.pos)

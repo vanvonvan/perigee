@@ -329,8 +329,8 @@ func _draw_words() -> void:
 		_text(Vector2(mid, size.y * 0.25), _banner, 38, Color(_banner_tint, minf(1.0, _banner_left * 4.0)), 0)
 	if prompt != "":
 		var w := _bold.get_string_size(prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x
-		draw_rect(Rect2(mid - w * 0.5 - 24, size.y * 0.72 - 32, w + 48, 46), Color(0.02, 0.05, 0.11, 0.7))
-		_text(Vector2(mid, size.y * 0.72), prompt, 28, PALE, 0)
+		draw_rect(Rect2(mid - w * 0.5 - 24, size.y * 0.12 - 32, w + 48, 46), Color(0.02, 0.05, 0.11, 0.7))
+		_text(Vector2(mid, size.y * 0.12), prompt, 28, PALE, 0)
 
 func _shade(a: float) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.005, 0.01, 0.03, a))

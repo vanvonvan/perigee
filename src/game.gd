@@ -141,11 +141,15 @@ func _stage(what: String) -> void:
 				sim.rocks = sim.rocks.filter(func(r): return r.kind != Sim.STEEL)
 				sim.steels = 0 if int(_args.get("s", "0")) == 0 else 5
 				sim._lay_steel()
+				if int(_args.get("s", "0")) == 2 and sim.rocks[-1].wheel == Vector3.ZERO:
+					sim.rocks = sim.rocks.filter(func(r): return r.kind != Sim.STEEL)
 				if int(_args.get("s", "0")) == 1 and sim.rocks[-1].vel == Vector3.ZERO:
 					sim.rocks.pop_back()
 			for r in sim.rocks:
 				if r.kind == Sim.STEEL:
-					r.pos -= (sim.planet_pos - sim.pos).normalized() * ((r.pos - sim.pos).dot((sim.planet_pos - sim.pos).normalized()) - 420.0)
+					var back := (sim.planet_pos - sim.pos).normalized() * ((r.pos - sim.pos).dot((sim.planet_pos - sim.pos).normalized()) - 420.0)
+					r.pos -= back
+					r.hub -= back
 					r.age = 9.0
 			_begin()
 		"kinds":

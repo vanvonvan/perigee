@@ -31,6 +31,9 @@ void fragment() {
 	vec2 edge = vec2(3.14159 / many * cos((lat - 0.5) * 3.14159), 3.14159 / 18.0) - e;
 	float seam = 1.0 - smoothstep(0.010, 0.014 + px * 1.5, min(edge.x, edge.y));
 	float strip = 1.0 - smoothstep(0.035, 0.040 + px * 1.5, abs(p.y));
+	// In dashes, so that you can see it spin.
+	float dash = abs(fract((atan(p.z, p.x) / 6.28318 + 0.5) * 7.0) - 0.5);
+	strip *= smoothstep(0.10, 0.12 + px * 2.0, dash);
 	float frame = 1.0 - smoothstep(0.085, 0.090 + px * 1.5, abs(p.y));
 
 	vec3 metal = vec3(0.50, 0.53, 0.58) * (0.72 + 0.42 * plate);

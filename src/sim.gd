@@ -59,6 +59,8 @@ class Rock:
 	var threat := false
 	var tail := false        # crosses the way ahead, trailing dust
 	var dead := false
+	var hub := Vector3.ZERO  # what a turning wall turns round
+	var wheel := Vector3.ZERO    # its axis, as long as it turns fast; zero for none
 	var reach := 0.0         # farther away than this it is left behind
 
 class Pickup:
@@ -431,7 +433,10 @@ func _move_rocks(dt: float) -> void:
 		r.age += dt
 		if r.flash > 0.0:
 			r.flash = maxf(0.0, r.flash - dt * 7.0)
-		r.pos += r.vel * dt
+		if r.wheel != Vector3.ZERO:
+			_turn(r, dt)
+		else:
+			r.pos += r.vel * dt
 		if station and _rock_hits_station(r):
 			rocks.remove_at(i)
 			i -= 1
@@ -854,12 +859,18 @@ func _lay_steel() -> void:
 		var hole := Vector2i(rng.randi_range(-1, 1), rng.randi_range(-1, 1))
 		if hole == Vector2i.ZERO:
 			hole.x = -1 if rng.randf() < 0.5 else 1
+		# Many turn like a wheel, and the hole with them.
+		var wheel := way * rng.randf_range(0.28, 0.5) * (1.0 if rng.randf() < 0.5 else -1.0) if rng.randf() < 0.65 else Vector3.ZERO
 		for x in range(-2, 3):
 			for y in range(-1, 2):
 				if Vector2i(x, y) != hole and not (absi(x) == 2 and y != 0):
-					_add_steel(way, far, goal, right * x * 43.0 + up * y * 43.0, r)
+					_add_steel(way, far, goal, right * x * 43.0 + up * y * 43.0, r, Vector3.ZERO, wheel)
 
-func _add_steel(way: Vector3, far: float, goal: Vector3, off: Vector3, r: float, vel := Vector3.ZERO) -> void:
+func _turn(r: Rock, dt: float) -> void:
+	r.pos = r.hub + (r.pos - r.hub).rotated(r.wheel.normalized(), r.wheel.length() * dt)
+	r.vel = r.wheel.cross(r.pos - r.hub)      # so that hits and warnings know
+
+func _add_steel(way: Vector3, far: float, goal: Vector3, off: Vector3, r: float, vel := Vector3.ZERO, wheel := Vector3.ZERO) -> void:
 	var at := pos + way * far + off
 	if goal.distance_to(pos) < far + (0.0 if goal == planet_pos else 250.0) + r or goal == planet_pos and gap() < far:
 		return
@@ -869,8 +880,13 @@ func _add_steel(way: Vector3, far: float, goal: Vector3, off: Vector3, r: float,
 			return
 	var k := _add_rock(at, vel, r)
 	k.kind = STEEL
-	k.axis = (Vector3.UP + _in_ball(0.5)).normalized()
-	k.spin = 0.25
+	k.hub = pos + way * far
+	k.wheel = wheel
+	k.vel += wheel.cross(off)
+	# Some tumble fast, the others only just turn.
+	var a := rng.randf_range(0.0, TAU)
+	k.axis = Vector3(cos(a), rng.randf_range(-0.4, 0.4), sin(a)).normalized()
+	k.spin = (rng.randf_range(1.6, 3.6) if rng.randf() < 0.6 else 0.35) * (1.0 if rng.randf() < 0.5 else -1.0)
 
 func _cross(count: int) -> void:
 	var b := basis()

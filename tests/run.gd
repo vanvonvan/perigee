@@ -239,7 +239,7 @@ func test_rocks_keep_their_speed() -> bool:
 			s.hits = 0
 			was.clear()
 		for r in s.rocks:
-			if was.has(r.id) and r.age > 0.05 and not (was[r.id] as Vector3).is_equal_approx(r.vel):
+			if was.has(r.id) and r.age > 0.05 and r.wheel == Vector3.ZERO and not (was[r.id] as Vector3).is_equal_approx(r.vel):
 				changed += 1
 			was[r.id] = r.vel
 	ok(changed == 0, "no rock changes speed by itself (%d did)" % changed)
@@ -555,6 +555,39 @@ func test_hitting_steel() -> bool:
 	s.calm = 5.0
 	run(s, Sim.Controls.new(), 3.0)
 	ok(s.state == Sim.FLYING and s.hull == 100.0 and s.pos.z < -150.0, "thrown at it by a blast, the ship survives")
+	return true
+
+## The user found the spheres too static.
+func test_some_steel_spins_and_some_walls_turn() -> bool:
+	var fast := 0
+	var slow := 0
+	var turning := 0
+	var still := 0
+	for i in 60:
+		var s := empty(i + 1)
+		s.steels = 5
+		s._lay_steel()
+		for r in s.rocks:
+			if absf(r.spin) > 1.5:
+				fast += 1
+			else:
+				slow += 1
+			ok(absf(r.axis.y) < 0.5, "it doesn't spin round its own strip, where nobody would see it")
+		if s.rocks.size() < 5:
+			continue
+		var r := s.rocks[0]
+		turning += int(r.wheel != Vector3.ZERO)
+		still += int(r.wheel == Vector3.ZERO)
+		var from := r.pos
+		var arm := r.pos.distance_to(r.hub)
+		var gap := s.rocks[0].pos.distance_to(s.rocks[1].pos)
+		var pace := r.vel.length()
+		run(s, Sim.Controls.new(), 2.0)
+		ok((from.distance_to(r.pos) > 5.0) == (r.wheel != Vector3.ZERO), "a turning wall turns, a still one doesn't")
+		ok(absf(r.pos.distance_to(r.hub) - arm) < 0.1 and absf(s.rocks[0].pos.distance_to(s.rocks[1].pos) - gap) < 0.1, "it keeps its shape")
+		ok(absf(r.vel.length() - pace) < 0.01, "and its speed")
+	ok(fast > 40 and slow > 20, "some spin fast, some don't (%d, %d)" % [fast, slow])
+	ok(turning >= 5 and still >= 2, "some walls turn, some don't (%d, %d)" % [turning, still])
 	return true
 
 ## The user got to the planet by flying straight at it and shooting. A pilot who
