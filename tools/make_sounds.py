@@ -118,6 +118,22 @@ def boom(seed, size):
     return env(out, lambda t: min(1, (sec - t) / 0.08))
 
 
+def boom_fuel():
+    """A crack, a deep drop, then a long burning roll with echoes of itself."""
+    r = random.Random(21)
+    sec = 3.0
+    c = n(sec)
+    first = boom(6, 1.0)
+    drop = env(sweep(c, lambda t: 27 + 120 * math.exp(-t * 5)), lambda t: math.exp(-t * 1.9))
+    burn = env(low(noise(r, c), lambda t: 130 + 2600 * math.exp(-t * 1.5)), lambda t: min(1, t / 0.12) * math.exp(-t * 1.7))
+    out = add(first, gain(drop, 1.0), gain(burn, 1.5))
+    for k in range(6):
+        at, b = n(0.10 + k * 0.085), boom(30 + k, 0.25)
+        for i, x in enumerate(b[:c - at]):
+            out[at + i] += x * 0.38 * 0.86 ** k
+    return env(drive(out, 1.5), lambda t: min(1, max(0, (sec - t) / 0.4)))
+
+
 def whoosh(seed):
     r = random.Random(seed)
     sec = 0.62
@@ -223,7 +239,7 @@ JOBS = {
     "shot1": lambda: shot(1), "shot2": lambda: shot(2), "shot3": lambda: shot(3),
     "boom_small1": lambda: boom(1, 0.0), "boom_small2": lambda: boom(2, 0.08),
     "boom_mid1": lambda: boom(3, 0.4), "boom_mid2": lambda: boom(4, 0.5),
-    "boom_big": lambda: boom(6, 1.0),
+    "boom_big": lambda: boom(6, 1.0), "boom_fuel": boom_fuel,
     "whoosh1": lambda: whoosh(1), "whoosh2": lambda: whoosh(2),
     "hit": hit, "chip": chip, "engine": engine, "rush": rush, "alarm": alarm, "powerdown": powerdown,
     "fuel": lambda: bells([523.25, 659.25, 783.99, 1046.5], 0.06, 0.45),

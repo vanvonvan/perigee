@@ -12,7 +12,7 @@ var _alarm_in := 0.0
 var _shots := 0
 
 func _ready() -> void:
-	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
 		_s[f] = load("res://assets/sounds/%s.wav" % f)
 	for f in ["engine", "rush", "music"]:
 		var w: AudioStreamWAV = _s[f]
@@ -69,6 +69,8 @@ func show_events(s: Sim) -> void:
 			"boom":
 				var pick := "boom_big" if e.r > 10.0 else ("boom_mid%d" % (randi() % 2 + 1) if e.r > 5.0 else "boom_small%d" % (randi() % 2 + 1))
 				play_at(pick, e.pos, 1.5, randf_range(0.88, 1.1))
+			"fuel_boom":
+				play("boom_fuel", clampf(260.0 / maxf(80.0, e.pos.distance_to(s.pos)), 0.45, 1.0), randf_range(0.94, 1.04))
 			"near":
 				play_at("whoosh%d" % (randi() % 2 + 1), s.pos + s.basis().x * signf(e.side) * 26.0, 1.3, clampf(1.45 - e.r * 0.05, 0.6, 1.4) * randf_range(0.93, 1.07))
 			"hit":

@@ -81,6 +81,17 @@ func _stage(what: String) -> void:
 			sim.yaw = -atan2(sim.planet_pos.x, -sim.planet_pos.z)
 			sim.fuel = 60.0
 			_begin()
+		"blast", "shower":
+			bot = null
+			lesson = 99
+			_hands_off = true
+			if what == "shower":
+				sim._cross(8)
+			else:
+				sim._add_pickup(sim.pos + sim.forward() * 400.0, Sim.FUEL)
+				for i in 14:
+					sim._add_rock(sim.pickups[0].pos + sim._in_ball(80.0), Vector3.ZERO, sim._size())
+				get_tree().create_timer(1.0).timeout.connect(func(): sim._blow_up(sim.pickups[0]))
 		"drift":
 			sim.fuel = 1.0
 		"wreck":
@@ -302,6 +313,8 @@ func _advance(dt: float, real: float) -> void:
 			"boom":
 				if e.r > 6.0 and e.pos.distance_to(sim.pos) < 260.0:
 					freeze = maxf(freeze, 0.03 if e.r < 10.0 else 0.06)
+			"fuel_boom":
+				freeze = maxf(freeze, 0.11)
 			"hit":
 				freeze = 0.09
 				hurt = 0.65 if e.graze else 1.0
@@ -329,6 +342,7 @@ func _advance(dt: float, real: float) -> void:
 	m.set_shader_parameter("hurt", hurt * hurt)
 	m.set_shader_parameter("hurt_side", hurt_side)
 	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09)
+	m.set_shader_parameter("flash", view.flash * view.flash)
 	m.set_shader_parameter("dim", 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))
 
 func _finish() -> void:

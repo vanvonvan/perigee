@@ -21,6 +21,9 @@ const DRIFT_SECONDS := 10.0
 const NEAR_GAP := 10.0
 const PULL_R := 125.0         # cans this close come to the ship: about its turning circle
 const TAKE_R := 16.0
+const WAVE_R := 105.0         # how far a fuel can blows up what is round it
+const WAVE_SPEED := 210.0
+const CAN_SAFE := 1.5         # seconds a new can can't be shot, so that a fuel rock's can survives
 const MAX_PITCH := 1.35
 const UNITS_PER_MILE := 10.0
 
@@ -46,6 +49,7 @@ class Rock:
 	var flash := 0.0
 	var closing := false
 	var threat := false
+	var tail := false        # crosses the way ahead, trailing dust
 	var dead := false
 
 class Pickup:
@@ -53,6 +57,11 @@ class Pickup:
 	var pulled := false
 	var kind: int
 	var age := 0.0
+
+class Wave:
+	var pos: Vector3
+	var r := 0.0
+	var rocks := 0
 
 class Bolt:
 	var pos: Vector3
@@ -89,6 +98,7 @@ var lost_to := ""
 var rocks: Array[Rock] = []
 var pickups: Array[Pickup] = []
 var bolts: Array[Bolt] = []
+var waves: Array[Wave] = []
 var events: Array[Dictionary] = []
 
 var _next_id := 0
@@ -96,6 +106,7 @@ var _gun := 0
 var _reload := 0.0
 var _path_in := 1.0
 var _threat_in := 2.5
+var _cross_in := 4.0
 var _fuel_in := 5.0
 var _repair_in := 20.0
 
@@ -144,6 +155,7 @@ func step(dt: float, c: Controls) -> void:
 		return
 	_shoot(dt, c)
 	_move_bolts(dt)
+	_move_waves(dt)
 	_move_rocks(dt)
 	_take_pickups(dt)
 	_spawn(dt)
@@ -157,6 +169,7 @@ func _step_after(dt: float) -> void:
 		r.pos += r.vel * dt
 		r.heat = 0.0
 	_move_bolts(dt)
+	_move_waves(dt)
 
 func _fly(dt: float, c: Controls) -> void:
 	var drifting := state == DRIFTING
@@ -253,7 +266,11 @@ func _move_bolts(dt: float) -> void:
 			if (d - move * k).length_squared() < reach * reach and k < hit_at:
 				hit = r
 				hit_at = k
+		var can := _can_hit(b.pos, move) if hit == null else null
 		b.pos += move
+		if can != null:
+			_blow_up(can)
+			b.life = 0.0
 		if hit != null:
 			_damage_rock(hit, b.pos - move * (1.0 - hit_at))
 		if hit != null or b.life <= 0.0:
@@ -266,6 +283,9 @@ func _damage_rock(r: Rock, at: Vector3) -> void:
 	if r.hp > 0:
 		events.append({t = "chip", pos = at, r = r.r})
 		return
+	_destroy(r)
+
+func _destroy(r: Rock) -> void:
 	kills += 1
 	chain += 1.0
 	var worth := int((20 if r.r < 5.0 else (50 if r.r < 10.0 else 120)) * multiplier())
@@ -275,6 +295,47 @@ func _damage_rock(r: Rock, at: Vector3) -> void:
 		_add_pickup(r.pos, FUEL)
 	r.dead = true
 	rocks.erase(r)
+
+## A can that is already on its way to the ship can't be shot: the same hand
+## steers and aims, so flying at fuel would destroy it.
+func _can_hit(from: Vector3, move: Vector3) -> Pickup:
+	for p in pickups:
+		if p.kind != FUEL or p.pulled or p.age < CAN_SAFE:
+			continue
+		var d := p.pos - from
+		var k := clampf(d.dot(move) / move.length_squared(), 0.0, 1.0)
+		if (d - move * k).length() < 5.5:
+			return p
+	return null
+
+func _blow_up(p: Pickup) -> void:
+	pickups.erase(p)
+	var w := Wave.new()
+	w.pos = p.pos
+	waves.append(w)
+	chain += 1.0
+	var worth := 100 * multiplier()
+	score += worth
+	events.append({t = "fuel_boom", pos = p.pos, points = worth})
+
+## Burning fuel spreads: it breaks rocks as it reaches them, and sets off cans.
+func _move_waves(dt: float) -> void:
+	for i in range(waves.size() - 1, -1, -1):
+		var w := waves[i]
+		w.r += WAVE_SPEED * dt
+		if not over():
+			for k in range(rocks.size() - 1, -1, -1):
+				var r := rocks[k]
+				if r.pos.distance_to(w.pos) < w.r + r.r:
+					w.rocks += 1
+					_destroy(r)
+			for p: Pickup in pickups.duplicate():
+				if p.kind == FUEL and not p.pulled and p.age >= CAN_SAFE and p.pos.distance_to(w.pos) < w.r:
+					_blow_up(p)
+		if w.r >= WAVE_R:
+			if w.rocks >= 3:
+				events.append({t = "fuel_combo", pos = w.pos, rocks = w.rocks})
+			waves.remove_at(i)
 
 func _move_rocks(dt: float) -> void:
 	var v := velocity()
@@ -363,7 +424,7 @@ func _take_pickups(dt: float) -> void:
 			p.pos += d.normalized() * minf(dist, speed * lerpf(0.55, 1.7, k) * dt)
 		if dist < TAKE_R:
 			if p.kind == FUEL:
-				fuel = minf(100.0, fuel + 28.0)
+				fuel = minf(100.0, fuel + 26.0)
 				if state == DRIFTING:
 					state = FLYING
 					score += 250
@@ -405,15 +466,20 @@ func _spawn(dt: float) -> void:
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
-		_threat_in = lerpf(1.5, 0.55, p) * rng.randf_range(0.8, 1.2)
+		_threat_in = lerpf(1.35, 0.5, p) * rng.randf_range(0.8, 1.2)
 		var at := _ahead(600.0, rng.randf_range(-230.0, 230.0), rng.randf_range(-120.0, 150.0))
 		var pace := rng.randf_range(50.0, 110.0)
 		var meet := pos + velocity() * (600.0 / (speed + pace)) + _in_ball(3.0)
 		var r := _add_rock(at, (meet - at) / (600.0 / (speed + pace)), rng.randf_range(3.5, 8.0))
 		r.threat = true
+	# Rocks that cross the way ahead from the side, sometimes a whole shower.
+	_cross_in -= dt
+	if _cross_in <= 0.0:
+		_cross_in = lerpf(3.4, 1.8, p) * rng.randf_range(0.7, 1.3)
+		_cross(5 + rng.randi() % 4 if rng.randf() < 0.22 else 1)
 	_fuel_in -= dt
 	if _fuel_in <= 0.0:
-		_fuel_in = 14.0
+		_fuel_in = 16.0
 		var a := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(40.0, 130.0)
 		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)
@@ -423,6 +489,21 @@ func _spawn(dt: float) -> void:
 		if hull < 80.0:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
+
+func _cross(count: int) -> void:
+	var b := basis()
+	var a := rng.randf_range(-0.5, 0.5) + (PI if rng.randf() < 0.5 else 0.0)
+	var from := b.x * cos(a) + b.y * sin(a)
+	var pace := rng.randf_range(75.0, 135.0)
+	var soon := rng.randf_range(2.7, 3.5)
+	# Where the ship will be. A lone rock often really is on course for it.
+	var meet := pos + velocity() * soon
+	for i in count:
+		var miss := _in_ball(3.0) if count == 1 and rng.randf() < 0.45 else _in_ball(20.0 if count == 1 else 60.0)
+		var at := meet + from * pace * soon + miss + (from * i * 14.0 if count > 1 else Vector3.ZERO)
+		var r := _add_rock(at, -from * pace, rng.randf_range(3.0, 9.0) if count == 1 else rng.randf_range(2.4, 5.0))
+		r.threat = true
+		r.tail = true
 
 func _ahead(far: float, right: float, up: float) -> Vector3:
 	var b := basis()

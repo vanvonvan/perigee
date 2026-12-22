@@ -32,7 +32,7 @@ func ok(yes: bool, what: String) -> void:
 func empty(seed_value := 1) -> Sim:
 	var s := Sim.new(seed_value)
 	s.rocks.clear()
-	s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
+	s._cross_in = 1e9; s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
 	return s
 
 func has(s: Sim, t: String) -> bool:
@@ -171,6 +171,58 @@ func test_cans_come_to_the_ship() -> bool:
 			ok(got == (side < 100.0), "speed %.0f, can %.0f to the side: taken %s" % [speed, side, got])
 	return true
 
+func test_shot_fuel_blows_up() -> bool:
+	var s := empty()
+	s._add_pickup(Vector3(0, 0, -420), Sim.FUEL)
+	s.pickups[0].age = 5.0
+	rock(s, Vector3(40, 0, -420))
+	rock(s, Vector3(0, 70, -420), 12.0)
+	rock(s, Vector3(-190, 0, -420))
+	var c := Sim.Controls.new()
+	c.fire = true
+	c.aim = Vector3(0, 0, -420)
+	run(s, c, 0.45)
+	c.fire = false
+	run(s, c, 0.6)
+	ok(has(s, "fuel_boom") and s.pickups.is_empty(), "a shot blows up a fuel can")
+	ok(s.kills == 2 and s.rocks.size() == 1, "the blast breaks near rocks, big ones too, not far ones (%d)" % s.kills)
+	ok(s.hull == 100.0, "the blast doesn't hurt the ship")
+	s = empty()
+	s._add_pickup(Vector3(0, 0, -100), Sim.FUEL)
+	s.pickups[0].age = 5.0
+	run(s, c, 0.05)
+	c.fire = true
+	run(s, c, 1.0)
+	ok(has(s, "pickup") and not has(s, "fuel_boom"), "a can on its way in is safe from shots")
+	s = empty()
+	for z: float in [-300.0, -370.0, -440.0]:
+		s._add_pickup(Vector3(200, 0, z), Sim.FUEL)
+		s.pickups[-1].age = 5.0
+	s._blow_up(s.pickups[0])
+	run(s, Sim.Controls.new(), 1.2)
+	ok(s.events.filter(func(e): return e.t == "fuel_boom").size() == 3, "cans set each other off")
+	return true
+
+func test_rocks_cross_from_the_side() -> bool:
+	var close := 0
+	for i in 30:
+		var s := empty(i + 1)
+		s._cross(1)
+		var r := s.rocks[0]
+		ok(absf(r.vel.normalized().dot(s.forward())) < 0.1, "it flies across our way")
+		ok(r.pos.distance_to(s.pos) < Sim.FIELD_R, "it starts inside the field")
+		var least := 999.0
+		for k in 300:
+			s.step(1.0 / 60.0, Sim.Controls.new())
+			if s.rocks.is_empty() or s.hits > 0:
+				least = 0.0
+				break
+			least = minf(least, r.pos.distance_to(s.pos))
+		if least < 30.0:
+			close += 1
+	ok(close >= 24, "most of them pass close (%d of 30)" % close)
+	return true
+
 func test_score_only_for_getting_closer() -> bool:
 	var s := empty()
 	s.yaw = PI
@@ -200,7 +252,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach planet 1, in 10 flights.
-const EXPECT := {0.0: [5, 9], 0.5: [8, 10], 1.0: [8, 10]}
+const EXPECT := {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}
 
 func play_bot(skill: float) -> void:
 	var won := 0

@@ -19,6 +19,7 @@ var focus: MeshInstance3D
 
 var _rocks: Array[MultiMesh] = []
 var _bolts := MultiMesh.new()
+var _tails := MultiMesh.new()
 var _dust: ShaderMaterial
 var _flame: MeshInstance3D
 var _flame_mat: ShaderMaterial
@@ -28,6 +29,9 @@ var _muzzle: MeshInstance3D
 var _muzzle_left := 0.0
 var _blasts: Array[Blast] = []
 var _pickups: Array[Node3D] = []
+var _waves: Array[MeshInstance3D] = []
+var _later: Array[Dictionary] = []      # explosions still to come
+var flash := 0.0
 var _planet := Node3D.new()
 var _cam_basis := Basis.IDENTITY
 var _bank := 0.0
@@ -47,6 +51,14 @@ func _ready() -> void:
 		mm.visible_instance_count = 0
 		_rocks.append(mm)
 		_place(mm, rock_mat)
+	_tails.transform_format = MultiMesh.TRANSFORM_3D
+	_tails.mesh = Shapes.cone()
+	_tails.instance_count = 48
+	_tails.visible_instance_count = 0
+	var dusty := _shader("flame")
+	dusty.set_shader_parameter("color", Color(0.45, 0.6, 1.0))
+	dusty.set_shader_parameter("power", 0.42)
+	_place(_tails, dusty)
 	_make_ship()
 	_bolts.transform_format = MultiMesh.TRANSFORM_3D
 	var bolt := BoxMesh.new()
@@ -57,7 +69,7 @@ func _ready() -> void:
 	_place(_bolts, _shader("bolt"))
 	var shard := Shapes.rock(99, 8)
 	shard.surface_set_material(0, _edges(Color(0.16, 0.13, 0.13), Color(1.0, 0.35, 0.12), 0.03, 0.5))
-	for i in 16:
+	for i in 30:
 		var b := Blast.new(shard)
 		_blasts.append(b)
 		add_child(b)
@@ -181,6 +193,8 @@ func begin(s: Sim) -> void:
 	for p in _pickups:
 		p.queue_free()
 	_pickups.clear()
+	_later.clear()
+	flash = 0.0
 
 func show_events(s: Sim) -> void:
 	for e in s.events:
@@ -194,6 +208,16 @@ func show_events(s: Sim) -> void:
 			"boom":
 				_blast(e.pos, e.r, e.vel, GOLD if e.kind == Sim.FUEL_ROCK else HEAT)
 				shake = maxf(shake, clampf(e.r * 9.0 / maxf(20.0, e.pos.distance_to(s.pos)), 0.0, 0.7))
+			"fuel_boom":
+				# One huge fireball, then smaller ones thrown out of it.
+				_blast(e.pos, 17.0, Vector3.ZERO, GOLD)
+				_blast(e.pos, 9.0, Vector3.ZERO, Color(1.0, 0.95, 0.8))
+				for i in 9:
+					var out := Vector3(randfn(0, 1), randfn(0, 1), randfn(0, 1)).normalized()
+					_later.append({in_ = 0.05 + i * 0.055, pos = e.pos + out * randf_range(12.0, 24.0 + i * 5.0), r = randf_range(3.5, 7.5), vel = out * 30.0})
+				var near := clampf(300.0 / maxf(60.0, e.pos.distance_to(s.pos)), 0.35, 1.3)
+				shake = maxf(shake, near)
+				flash = maxf(flash, minf(1.0, near))
 			"near":
 				shake = maxf(shake, 0.28)
 			"hit":
@@ -222,6 +246,14 @@ func step(s: Sim, dt: float, real: float) -> void:
 	_show_rocks(s)
 	_show_pickups(s)
 	_show_bolts(s)
+	flash = maxf(0.0, flash - real * 2.6)
+	for i in range(_later.size() - 1, -1, -1):
+		var l := _later[i]
+		l.in_ -= dt
+		if l.in_ <= 0.0:
+			_blast(l.pos, l.r, l.vel, HEAT if i % 2 else GOLD)
+			_later.remove_at(i)
+	_show_waves(s)
 	for b in _blasts:
 		b.step(dt)
 	_show_ship(s, dt)
@@ -229,6 +261,7 @@ func step(s: Sim, dt: float, real: float) -> void:
 
 func _show_rocks(s: Sim) -> void:
 	var used := [0, 0, 0, 0, 0, 0]
+	var tails := 0
 	for r in s.rocks:
 		var n: int = used[r.shape]
 		# Never let a rock swallow the camera.
@@ -238,11 +271,16 @@ func _show_rocks(s: Sim) -> void:
 			continue
 		used[r.shape] = n + 1
 		var grow := minf(1.0, r.age * 1.6 + (1.0 if s.time < 0.5 else 0.0))
+		if r.tail and tails < 48:
+			var along := Basis.looking_at(r.vel, Vector3.UP if absf(r.vel.normalized().y) < 0.99 else Vector3.RIGHT)
+			_tails.set_instance_transform(tails, Transform3D(along, r.pos).scaled_local(Vector3(r.r * 0.85, r.r * 0.85, (14.0 + r.r * 9.0) * minf(1.0, r.age))))
+			tails += 1
 		var b := Basis(r.axis, r.spin * s.time).scaled(Vector3.ONE * r.r * 1.12 * grow)
 		_rocks[r.shape].set_instance_transform(n, Transform3D(b, r.pos))
 		_rocks[r.shape].set_instance_custom_data(n, Color(r.heat, r.flash, 1.0 if r.kind == Sim.FUEL_ROCK else 0.0, 0.0))
 	for i in SHAPES:
 		_rocks[i].visible_instance_count = used[i]
+	_tails.visible_instance_count = tails
 
 func _show_pickups(s: Sim) -> void:
 	while _pickups.size() < s.pickups.size():
@@ -270,6 +308,20 @@ func _show_pickups(s: Sim) -> void:
 		var glow := (n.get_child(1) as MeshInstance3D).material_override as ShaderMaterial
 		glow.set_shader_parameter("color", tint)
 		glow.set_shader_parameter("power", 0.75 + 0.35 * sin(p.age * 6.0))
+
+func _show_waves(s: Sim) -> void:
+	while _waves.size() < s.waves.size():
+		var ball := SphereMesh.new()
+		ball.radius = 1.0
+		ball.height = 2.0
+		_waves.append(_mesh(ball, _shader("wave"), self))
+	for i in _waves.size():
+		_waves[i].visible = i < s.waves.size()
+		if _waves[i].visible:
+			var w := s.waves[i]
+			_waves[i].position = w.pos
+			_waves[i].scale = Vector3.ONE * maxf(0.1, w.r)
+			(_waves[i].material_override as ShaderMaterial).set_shader_parameter("power", pow(1.0 - w.r / Sim.WAVE_R, 0.8) * 1.6)
 
 func _show_bolts(s: Sim) -> void:
 	var n := mini(s.bolts.size(), 64)

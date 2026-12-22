@@ -54,6 +54,11 @@ func show_events() -> void:
 				if e.points > 0:
 					_mark = 1.0
 					_pop(e.pos, "+%d" % e.points, PALE, 20 if e.r < 10.0 else 30)
+			"fuel_boom":
+				_mark = 1.0
+				_pop(e.pos, "FUEL BLAST +%d" % e.points, GOLD, 30)
+			"fuel_combo":
+				_say("%d ROCKS AT ONCE" % e.rocks, GOLD, 1.4)
 			"near":
 				_pop(sim.pos + sim.forward() * 30.0 + sim.basis().x * signf(e.side) * 11.0, "CLOSE! +%d" % e.points, CYAN, 24)
 			"pickup":
