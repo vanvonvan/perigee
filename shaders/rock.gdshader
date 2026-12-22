@@ -31,8 +31,9 @@ vec4 look(vec3 p, vec3 w) {
 }
 
 void fragment() {
-	// Fading in: more and more of its points show. The distance blur smooths them.
-	if (info.w < 0.999 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w) discard;
+	// Fading in: first more and more of its points show, still black against the
+	// dark, then it gets its light.
+	if (info.w < 0.4 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w * 2.5) discard;
 	vec3 n = normalize(facing);
 	vec3 w = pow(abs(n), vec3(5.0));
 	w /= w.x + w.y + w.z;
@@ -56,7 +57,8 @@ void fragment() {
 	paint = mix(paint, vec3(0.235, 0.235, 0.25), step(0.86, own));
 	paint *= 0.18 + 0.95 * grain * grain * 1.6;
 	paint *= mix(1.0, 0.30, smoothstep(0.0, 0.7, UV.x)) * (0.55 + 0.7 * UV.y);
-	ALBEDO = paint;
+	float seen = smoothstep(0.25, 1.0, info.w);
+	ALBEDO = paint * seen;
 	ROUGHNESS = 0.92;
 	SPECULAR = 0.25;
 
@@ -77,5 +79,5 @@ void fragment() {
 	EMISSION = c * ((line * 1.9 + halo) * where * near_dark * beat
 		+ rim * (0.42 + 0.5 * golden + 0.9 * heat) * (0.7 + 0.3 * beat)
 		+ 0.018 + 0.06 * golden + heat * 0.10) * mix(0.25, 1.0, far)
-		+ vec3(0.8, 0.95, 1.0) * info.y * 1.5;
+		* seen + vec3(0.8, 0.95, 1.0) * info.y * 1.5;
 }

@@ -106,8 +106,31 @@ func play() -> void:
 	ok(game.best[1] > 0, "the best score is kept")
 	var c := ConfigFile.new()
 	ok(c.load(save) == OK and c.get_value("score", "best_1") == game.best[1], "and saved")
-	await key(KEY_R)
-	ok(game.screen == "play" and game.sim.state == Sim.FLYING, "R starts again")
+	# The arrival: a dive, a cut to a glide over the ground, then the results.
+	await button(MOUSE_BUTTON_LEFT, true)
+	await button(MOUSE_BUTTON_LEFT, false)
+	ok(game.screen == "end" and game.end_age < game.hud.end_wait(), "shooting on at the planet skips nothing")
+	var lowest := 1e9
+	for i in 2000:
+		await wait(1)
+		lowest = minf(lowest, game.sim.pos.distance_to(game.sim.planet_pos) - game.sim.planet_r)
+		if game.end_age > 3.2:
+			break
+	ok(lowest > 60.0, "the dive never goes into the ground (%.0f)" % lowest)
+	var high: float = game.view.camera.position.distance_to(game.sim.planet_pos) - game.sim.planet_r
+	ok(high > 20.0 and high < 120.0, "the glide is low over the planet (%.0f)" % high)
+	ok(game.view.camera.unproject_position(game.view.ship.position).x < all.x * 0.6 and not game.view.camera.is_position_behind(game.view.ship.position), "with the ship in the picture")
+	await button(MOUSE_BUTTON_LEFT, true)
+	await button(MOUSE_BUTTON_LEFT, false)
+	ok(game.screen == "end" and game.end_age >= game.hud.end_wait(), "a click goes on to the results")
+	for i in 400:
+		await wait(1)
+		if game.end_age > game.hud.end_wait() + 0.5:
+			break
+	await button(MOUSE_BUTTON_LEFT, true)
+	await button(MOUSE_BUTTON_LEFT, false)
+	ok(game.screen == "play" and game.sim.state == Sim.FLYING, "and another starts the next flight")
+	ok(game.view.arriving < 0.0 and game.view.veil == 0.0, "with a clear view")
 	ok(game.sim.level == 2 and game.sim.station != null, "after the first planet comes the station")
 	game.sim.rocks.clear()
 	game.sim.hull = 1.0

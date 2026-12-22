@@ -371,18 +371,30 @@ func _draw_paused() -> void:
 	_text(Vector2(mid.x, mid.y - 60), "CLICK or ESC to fly on      R  start again      Q  quit", 26, GOLD, 0)
 	_keys(mid.y + 20)
 
+## How long the end is only watched, before the results.
+func end_wait() -> float:
+	return 5.6 if sim.state == Sim.ARRIVED else 1.3
+
 func _draw_end() -> void:
-	if end_age < 1.3:
-		return
-	var a := clampf((end_age - 1.3) * 2.0, 0.0, 1.0)
-	var mid := size * 0.5
-	_shade(0.5 * a)
 	var won := sim.state == Sim.ARRIVED
-	_text(Vector2(mid.x, mid.y - 130), "YOU MADE IT" if won else sim.lost_to, 84, Color(GREEN if won else RED, a), 0)
+	var mid := size * 0.5
+	if won:
+		# The planet's name, then room for the results.
+		var on := smoothstep(2.6, 3.4, end_age) * (1.0 - smoothstep(5.0, 5.5, end_age))
+		if on > 0.0:
+			_text(Vector2(mid.x, size.y * 0.70), "WELCOME TO", 26, Color(PALE, on * 0.9), 0)
+			_text(Vector2(mid.x, size.y * 0.70 + 92), Worlds.of(sim.level).name, 104, Color(1, 1, 1, on), 0)
+	if end_age < end_wait():
+		return
+	var a := clampf((end_age - end_wait()) * 2.0, 0.0, 1.0)
+	_shade((0.25 if won else 0.5) * a)
+	if won:
+		mid.x = size.x * 0.80      # beside the ship, not over it
+	_text(Vector2(mid.x, mid.y - 130), Worlds.of(sim.level).name if won else sim.lost_to, 84, Color(GREEN if won else RED, a), 0)
 	if not won:
 		_text(Vector2(mid.x, mid.y - 84), "%d miles short of the planet" % int(sim.gap() / Sim.UNITS_PER_MILE), 28, Color(PALE, a), 0, _plain)
 	else:
-		_text(Vector2(mid.x, mid.y - 84), "in %d seconds" % int(sim.time), 28, Color(PALE, a), 0, _plain)
+		_text(Vector2(mid.x, mid.y - 84), "reached in %d seconds" % int(sim.time), 28, Color(PALE, a), 0, _plain)
 	_text(Vector2(mid.x, mid.y + 6), _commas(int(sim.score)), 72, Color(PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else "BEST  %s" % _commas(best[shown_flight]), 22, Color(GOLD if new_best else PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)

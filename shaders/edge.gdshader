@@ -42,7 +42,7 @@ void vertex() {
 
 void fragment() {
 	float cooled = cooling ? info.z : 0.0;
-	// Fading in: more and more of its points show. The distance blur smooths them.
+	// Fading in: more and more of its points show.
 	if (info.w < 0.999 && fract(52.9829189 * fract(dot(floor(FRAGCOORD.xy), vec2(0.06711056, 0.00583715)))) >= info.w) discard;
 	float heat = info.x;
 	float px = fwidth(UV.x);

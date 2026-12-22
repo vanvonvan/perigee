@@ -102,7 +102,7 @@ var _guided := false
 var crashed := -1            # the kind of gate that ended the flight
 
 var planet_pos: Vector3
-var planet_r := 900.0
+var planet_r := 2300.0
 var start_gap: float
 var best_gap: float
 
@@ -190,8 +190,12 @@ func step(dt: float, c: Controls) -> void:
 
 func _step_after(dt: float) -> void:
 	if state == ARRIVED:
-		speed = lerpf(speed, 40.0, 1.0 - exp(-dt * 1.5))
+		# On down into the air, never into the ground.
+		speed = lerpf(speed, 190.0, 1.0 - exp(-dt * 1.5))
 		pos += velocity() * dt
+		var up := pos - planet_pos
+		if up.length() < planet_r + 70.0:
+			pos = planet_pos + up.normalized() * (planet_r + 70.0)
 	for r in rocks:
 		r.pos += r.vel * dt
 		r.heat = 0.0

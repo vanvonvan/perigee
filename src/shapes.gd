@@ -308,6 +308,22 @@ static func cone() -> ArrayMesh:
 			t.add_vertex(v[0])
 	return t.commit()
 
+## A bell round something flying towards -Z, for burning air. UV.y runs back.
+static func bell() -> ArrayMesh:
+	var t := SurfaceTool.new()
+	t.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var at := func(i: int, k: int) -> Array:
+		var a := TAU * i / 32.0
+		var b := k / 8.0
+		return [Vector3(cos(a) * sqrt(b), sin(a) * sqrt(b), b), b]
+	for i in 32:
+		for k in 8:
+			for v: Array in [at.call(i, k), at.call(i + 1, k), at.call(i + 1, k + 1), at.call(i, k), at.call(i + 1, k + 1), at.call(i, k + 1)]:
+				t.set_normal(Vector3(v[0].x, v[0].y, -0.4).normalized())
+				t.set_uv(Vector2(0.0, v[1]))
+				t.add_vertex(v[0])
+	return t.commit()
+
 static func ring(inner: float, outer: float, parts := 160) -> ArrayMesh:
 	var t := SurfaceTool.new()
 	t.begin(Mesh.PRIMITIVE_TRIANGLES)

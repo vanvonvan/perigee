@@ -2,15 +2,10 @@ class_name View
 extends Node3D
 ## Draws a Sim: space, rocks, ship, shots, explosions, and the camera behind.
 
-const SUN := Vector3(-0.62, 0.38, 0.32)      # towards the sun, from anywhere
+const SUN := Vector3(-0.62, 0.38, 0.52)      # towards the sun, from anywhere
 const HEAT := Color(1.0, 0.42, 0.14)
 const GOLD := Color(1.0, 0.72, 0.15)
 const GREEN := Color(0.2, 1.0, 0.5)
-## For each planet: its dark, middle and light colours, its air, and two for the sky.
-const LOOKS := {
-	1: [Color(0.03, 0.10, 0.20), Color(0.07, 0.42, 0.50), Color(0.86, 0.80, 0.70), Color(0.25, 0.85, 1.0), Color(0.34, 0.09, 0.46), Color(0.03, 0.27, 0.42)],
-	2: [Color(0.16, 0.04, 0.05), Color(0.62, 0.22, 0.10), Color(0.95, 0.78, 0.52), Color(1.0, 0.55, 0.30), Color(0.07, 0.16, 0.48), Color(0.03, 0.36, 0.34)],
-}
 const DUST := 1100
 
 var camera := Camera3D.new()
@@ -19,7 +14,6 @@ var shake := 0.0
 var jolt := 0.0
 var title := false
 var zoom := 1.0              # below 1 brings the camera closer, for pictures
-var focus: MeshInstance3D
 
 var _rocks: Array[MultiMesh] = []
 var _bolts := MultiMesh.new()
@@ -44,7 +38,15 @@ var _pickups: Array[Node3D] = []
 var _waves: Array[MeshInstance3D] = []
 var _later: Array[Dictionary] = []      # explosions still to come
 var flash := 0.0
-var _air: Array[ShaderMaterial] = []
+var _air_mat: ShaderMaterial
+var _ring_mat: ShaderMaterial
+var _ball: MeshInstance3D
+var _ring: MeshInstance3D
+var world: Worlds.World
+var arriving := -1.0         # seconds since the planet was reached
+var veil := 0.0              # how much bright air hides everything
+var _plasma: MeshInstance3D
+var _plasma_mat: ShaderMaterial
 var _sway := Vector3.ZERO        # the ship is thrown first, the camera follows
 var _roll := 0.0
 var _roll_speed := 0.0
@@ -104,7 +106,7 @@ func _ready() -> void:
 	img.generate_mipmaps()
 	var fire := _shader("fire")
 	var clouds_map := ImageTexture.create_from_image(img)
-	for m in [fire, _smoke.material_override]:
+	for m in [fire, _smoke.material_override, _plasma_mat]:
 		(m as ShaderMaterial).set_shader_parameter("noise_map", clouds_map)
 	var spark := _shader("spark")
 	for i in 30:
@@ -115,13 +117,6 @@ func _ready() -> void:
 	camera.far = 24000.0
 	camera.near = 0.3
 	camera.current = true
-	var lens := QuadMesh.new()
-	lens.size = Vector2(2, 2)
-	var mat := _shader("focus")
-	mat.render_priority = Material.RENDER_PRIORITY_MIN
-	focus = _mesh(lens, mat, camera)
-	focus.position.z = -1.0
-	focus.custom_aabb = AABB(Vector3.ONE * -1e5, Vector3.ONE * 2e5)
 
 func _shader(file: String) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
@@ -185,14 +180,17 @@ func _make_space() -> void:
 	ball.rings = 64
 	ball.radius = 1.0
 	ball.height = 2.0
-	for k: Array in [["planet", 1.0], ["air", 1.045]]:
-		var mat := _shader(k[0])
-		mat.set_shader_parameter("sun", SUN.normalized())
-		_mesh(ball, mat, _planet).scale = Vector3.ONE * k[1]
-		if k[0] == "planet":
-			_planet_mat = mat
-		_air.append(mat)
-	_mesh(Shapes.ring(1.42, 2.35), _shader("ring"), _planet).rotation = Vector3(0.36, 0, 0.42)
+	var noise := Worlds.noise()
+	_planet_mat = _shader("planet")
+	_air_mat = _shader("air")
+	_ring_mat = _shader("ring")
+	for m: ShaderMaterial in [_planet_mat, _air_mat, _ring_mat]:
+		m.set_shader_parameter("sun", SUN.normalized())
+		m.set_shader_parameter("noise_map", noise)
+	_ball = _mesh(ball, _planet_mat, _planet)
+	_mesh(ball, _air_mat, _planet).scale = Vector3.ONE * 1.10
+	_ring = _mesh(Shapes.ring(1.42, 2.35), _ring_mat, _planet)
+	_ring.rotation = Vector3(0.36, 0, 0.42)
 	# Dust.
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -229,6 +227,10 @@ func _make_ship() -> void:
 		_lamps.append(lamp)
 	_smoke = _trail(30, 0.7, load("res://shaders/fire.gdshader"))
 	_shorts = _trail(14, 0.35, load("res://shaders/spark.gdshader"))
+	_plasma_mat = _shader("plasma")
+	_plasma = _mesh(Shapes.bell(), _plasma_mat, ship)
+	_plasma.position = Vector3(0, 0, -5.2)
+	_plasma.scale = Vector3(3.6, 2.6, 11.0)
 	_flame_mat = _shader("flame")
 	_flame_mat.set_shader_parameter("knots", 1.0)
 	_core_mat = _shader("flame")
@@ -292,6 +294,60 @@ func _trail(count: int, seconds: float, shader: Shader) -> GPUParticles3D:
 	ship.add_child(p)
 	return p
 
+func _wear(w: Worlds.World) -> void:
+	world = w
+	for k: String in ["kind", "a", "b", "c", "d", "clouds"]:
+		_planet_mat.set_shader_parameter(k, w.get(k))
+	for m: ShaderMaterial in [_planet_mat, _air_mat]:
+		m.set_shader_parameter("air", w.air)
+		m.set_shader_parameter("thick", w.thick)
+	_ring.visible = w.ring != Color.BLACK
+	_ring_mat.set_shader_parameter("tint", w.ring)
+	_plasma_mat.set_shader_parameter("color", w.air.lerp(Color(1.0, 0.45, 0.15), 0.6))
+	var sky := _env.sky.sky_material as ShaderMaterial
+	sky.set_shader_parameter("tint_a", w.sky_a)
+	sky.set_shader_parameter("tint_b", w.sky_b)
+
+## Reaching the planet: first the ship dives into the air, then, hidden by its
+## glare, the picture cuts to a glide low over the ground at sunrise.
+const CUT := 1.7
+func _show_arrival(s: Sim, real: float) -> void:
+	arriving += real
+	var t := arriving
+	if t < CUT:
+		veil = pow(smoothstep(0.35, CUT - 0.1, t), 2.0)
+		shake = maxf(shake, 0.25 + 0.55 * smoothstep(0.0, CUT, t))
+		_plasma_mat.set_shader_parameter("power", smoothstep(0.0, 0.8, t))
+		return
+	t -= CUT
+	veil = 1.0 - smoothstep(0.0, 1.5, t)
+	_plasma_mat.set_shader_parameter("power", 0.7 * (1.0 - smoothstep(0.3, 2.2, t)))
+	shake = maxf(shake, 0.30 * (1.0 - smoothstep(0.0, 2.0, t)))
+	# Up is away from the planet; the sun comes up over the edge ahead.
+	var r := s.planet_r
+	var high := r * 0.020
+	var sun := SUN.normalized()
+	var side := sun.cross(Vector3.UP).normalized()
+	var w := side.cross(sun)
+	var dip := acos(r / (r + high))
+	var climb := 1.0 - exp(-t / 7.0)
+	var a := -dip + deg_to_rad(1.0 + 26.0 * climb)
+	var up := sun * sin(a) + w * cos(a)
+	var ahead := sun * cos(a) - w * sin(a)
+	var level := Basis(-side if ahead.cross(up).dot(-side) > 0.0 else side, up, -ahead)
+	var at := s.planet_pos + up * (r + high)
+	ship.transform = Transform3D(level * Basis.from_euler(Vector3(-0.03, 0.30, 0.16 * sin(t * 0.5) - 0.10)), at)
+	# The ground slides by underneath.
+	_planet.rotation = Vector3.ZERO
+	_planet.rotate(level.y, world.turn)      # the part worth seeing
+	_planet.rotate(level.x, world.tip + t * 0.014)
+	camera.fov = 58.0
+	var ease_ := 1.0 - exp(-t / 4.0)
+	var off := Vector3(5.0, 1.6, 9.0).lerp(Vector3(9.0, 5.0, 21.0), ease_)
+	var wob := Vector3(sin(_clock * 41.0), sin(_clock * 53.0 + 1.0), 0) * shake * shake * 0.6
+	camera.position = at + level * (off + wob)
+	camera.basis = level * Basis.from_euler(Vector3(-0.17, 0.26, 0.0))
+
 ## Starts showing a new flight.
 func begin(s: Sim) -> void:
 	_cam_basis = s.basis()
@@ -304,14 +360,11 @@ func begin(s: Sim) -> void:
 		p.transform = Transform3D.IDENTITY
 	_planet.position = s.planet_pos
 	_planet.scale = Vector3.ONE * s.planet_r
-	var look: Array = LOOKS[s.level]
-	for i in 3:
-		_planet_mat.set_shader_parameter(["dark", "mid", "light"][i], look[i])
-	for m in _air:
-		m.set_shader_parameter("air", look[3])
-	var sky := _env.sky.sky_material as ShaderMaterial
-	sky.set_shader_parameter("tint_a", look[4])
-	sky.set_shader_parameter("tint_b", look[5])
+	_wear(Worlds.of(s.level))
+	arriving = -1.0
+	veil = 0.0
+	_planet.rotation = Vector3.ZERO
+	_ball.rotation = Vector3(0.25, 0.0, 0.2)
 	if _station:
 		_station.queue_free()
 		_station = null
@@ -362,6 +415,8 @@ func show_events(s: Sim) -> void:
 			"through":
 				flash = 1.0
 				shake = maxf(shake, 0.5)
+			"arrived":
+				arriving = 0.0
 			"near":
 				shake = maxf(shake, 0.28)
 			"hit":
@@ -407,6 +462,10 @@ func step(s: Sim, dt: float, real: float) -> void:
 		b.step(dt)
 	_show_ship(s, dt)
 	_show_camera(s, dt, real)
+	_planet_mat.set_shader_parameter("turned", _clock * 0.004)
+	if arriving >= 0.0:
+		_show_arrival(s, real)
+	_plasma.visible = arriving >= 0.0 and arriving < CUT + 2.2
 	if _station:
 		_station.step(s, dt, camera.position)
 	# The sun doesn't shine through the station's walls.
@@ -425,7 +484,7 @@ func _show_rocks(s: Sim) -> void:
 	var used := PackedInt32Array()
 	used.resize(_rocks.size())
 	var tails := 0
-	for r in s.rocks:
+	for r in (s.rocks if arriving < CUT else ([] as Array[Sim.Rock])):
 		# How big it looks decides how fine it is drawn.
 		var looks := r.pos.distance_to(camera.position) / r.r
 		var set_ := (r.shape % Boulder.KINDS) * 3 + (0 if looks < 16.0 else (1 if looks < 45.0 else 2))
@@ -580,7 +639,7 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 		camera.look_at_from_position(s.pos + s.basis() * Vector3(0, 0.35, 1).normalized().rotated(Vector3.UP, orbit) * 11.0, s.pos)
 	_dust.set_shader_parameter("eye", camera.position)
 	_dust.set_shader_parameter("velocity", s.velocity())
-	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))
+	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush) if arriving < CUT else 0.0)
 
 ## The point in the world under a place on the screen.
 func aim_at(screen: Vector2) -> Vector3:

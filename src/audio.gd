@@ -12,6 +12,7 @@ var _alarm_in := 0.0
 var _shots := 0
 var _echo := AudioEffectReverb.new()
 var _rib := 0
+var _entry := 0.0            # seconds left of diving into a planet's air
 
 func _ready() -> void:
 	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
@@ -110,6 +111,7 @@ func show_events(s: Sim) -> void:
 			"drift":
 				play("powerdown", 0.9)
 			"arrived":
+				_entry = 2.6
 				play("win", 0.8)
 			"lost":
 				play("lose", 0.8)
@@ -125,7 +127,8 @@ func step(s: Sim, dt: float, active: bool) -> void:
 	var rush := clampf((s.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), 0.0, 1.0)
 	_ease(_engine, 0.26 if flying and not dry else 0.0, dt)
 	_engine.pitch_scale = clampf(s.speed / Sim.CRUISE, 0.5, 1.9)
-	_ease(_rush, (0.10 + 0.42 * rush) if flying else 0.0, dt)
+	_entry = maxf(0.0, _entry - dt)
+	_ease(_rush, (0.10 + 0.42 * rush) if flying else (0.75 if _entry > 0.0 else 0.0), dt)
 	_rush.pitch_scale = 0.9 + 0.35 * rush
 	_ease(_music, 0.0 if not active else (0.12 if s.over() or dry else 0.42), dt * 0.6)
 	if flying and (s.fuel < 25.0 or dry):

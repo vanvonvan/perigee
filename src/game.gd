@@ -69,9 +69,11 @@ func _ready() -> void:
 			sim.hull = float(_args.hull)
 		view.orbit = deg_to_rad(float(_args.get("orbit", "0")))
 		view.zoom = float(_args.get("zoom", "1"))
-		if _args.has("blur"):
-			view.focus.visible = float(_args.blur) > 0.0
 		_stage(str(_args.get("stage", "")))
+		if _args.has("planet"):
+			view._wear(Worlds.of(int(_args.planet)))
+			view.world.turn = float(_args.get("turn", str(view.world.turn)))
+			view.world.tip = float(_args.get("tip", str(view.world.tip)))
 		if _args.has("perf"):
 			RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	else:
@@ -81,7 +83,7 @@ func _ready() -> void:
 func _stage(what: String) -> void:
 	match what:
 		"arrive":
-			sim.pos = sim.planet_pos * (1.0 - (sim.planet_r + 320.0 + 900.0) / sim.planet_pos.length())
+			sim.pos = sim.planet_pos * (1.0 - (sim.planet_r + 320.0 + float(_args.get("s", "900"))) / sim.planet_pos.length())
 			sim.best_gap = sim.gap()
 			sim.yaw = -atan2(sim.planet_pos.x, -sim.planet_pos.z)
 			sim.fuel = 60.0
@@ -298,8 +300,10 @@ func _input(e: InputEvent) -> void:
 				w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 				return
 	if go:
-		if screen == "title" or (screen == "end" and end_age > 1.6):
+		if screen == "title" or (screen == "end" and end_age > hud.end_wait() + 0.3):
 			_start()
+		elif screen == "end" and sim.state == Sim.ARRIVED and end_age > 2.8 and end_age < hud.end_wait():
+			end_age = hud.end_wait()       # enough of the view: on to the results
 		elif screen == "paused":
 			_pause(false)
 
@@ -399,7 +403,7 @@ func _advance(dt: float, real: float) -> void:
 	view.step(sim, g, real)
 	if screen == "end":
 		end_age += real
-		if end_age > 1.3 and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and not _testing():
+		if end_age > hud.end_wait() and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and not _testing():
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif screen == "title" and sim.over():
 		_to_title()
@@ -411,8 +415,10 @@ func _advance(dt: float, real: float) -> void:
 	m.set_shader_parameter("hurt", hurt * hurt)
 	m.set_shader_parameter("hurt_side", hurt_side)
 	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09)
+	m.set_shader_parameter("veil", view.veil)
+	m.set_shader_parameter("veil_color", view.world.air.lerp(Color.WHITE, 0.35))
 	m.set_shader_parameter("flash", view.flash * view.flash)
-	m.set_shader_parameter("dim", 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))
+	m.set_shader_parameter("dim", 0.0 if sim.state == Sim.ARRIVED else 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))
 
 func _finish() -> void:
 	screen = "end"
@@ -466,11 +472,11 @@ func _capture(real: float) -> void:
 	if not _testing():
 		return
 	if _args.has("perf"):
-		if sim.time > float(_args.get("from", "2")):
+		if sim.time + end_age > float(_args.get("from", "2")):
 			_frames.append(real * 1000.0)
 			_gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
 			_cpu.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
-		if sim.time > float(_args.get("until", "8")) or sim.over():
+		if sim.time + end_age > float(_args.get("until", "8")) or sim.state == Sim.LOST:
 			_frames.sort()
 			_gpu.sort()
 			_cpu.sort()
