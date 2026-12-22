@@ -327,5 +327,5 @@ func _draw_end() -> void:
 		_text(Vector2(mid.x, mid.y - 84), "in %d seconds" % int(sim.time), 28, Color(PALE, a), 0, _plain)
 	_text(Vector2(mid.x, mid.y + 6), _commas(int(sim.score)), 72, Color(PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else "BEST  %s" % _commas(best), 22, Color(GOLD if new_best else PALE, a), 0)
-	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close calls      %d hits" % [sim.kills, sim.nears, sim.hits], 24, Color(CYAN, a), 0, _plain)
+	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)
 	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)

@@ -31,6 +31,8 @@ var _fire_held := false      # a click that started the flight doesn't fire
 var _args := {}
 var _shot_times: Array[float] = []
 var _frames: Array[float] = []
+var _gpu: Array[float] = []
+var _cpu: Array[float] = []
 
 func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
@@ -60,7 +62,7 @@ func _ready() -> void:
 			_to_title()
 		_stage(str(_args.get("stage", "")))
 		if _args.has("perf"):
-			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+			RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	else:
 		_to_title()
 
@@ -359,10 +361,15 @@ func _capture(real: float) -> void:
 	if not _testing():
 		return
 	if _args.has("perf"):
-		if sim.time > 3.0:
+		if sim.time > 2.0:
 			_frames.append(real * 1000.0)
-		if sim.time > 13.0 or sim.over():
+			_gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(get_viewport().get_viewport_rid()))
+			_cpu.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
+		if sim.time > 8.0 or sim.over():
 			_frames.sort()
+			_gpu.sort()
+			_cpu.sort()
+			print("graphics card ms: median %.2f, worst %.2f; script ms: median %.2f, worst %.2f" % [_gpu[_gpu.size() / 2], _gpu[-1], _cpu[_cpu.size() / 2], _cpu[-1]])
 			print("frame ms: median %.2f, 99%% %.2f, worst %.2f at %s, %d draw calls" % [_frames[_frames.size() / 2], _frames[int(_frames.size() * 0.99)], _frames[-1], get_window().size, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
 			get_tree().quit()
 		return

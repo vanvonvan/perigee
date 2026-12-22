@@ -1,5 +1,5 @@
 shader_type sky;
-render_mode use_half_res_pass;
+render_mode use_quarter_res_pass;
 // Stars, a faint nebula and the sun.
 uniform vec3 tint_a : source_color = vec3(0.34, 0.09, 0.46);
 uniform vec3 tint_b : source_color = vec3(0.03, 0.27, 0.42);
@@ -32,7 +32,7 @@ vec3 stars(vec3 d, float cells, float rare) {
 }
 
 void sky() {
-	if (AT_HALF_RES_PASS) {
+	if (AT_QUARTER_RES_PASS) {
 		vec3 q = EYEDIR * 2.1;
 		float w = fbm(q + 3.0);
 		float n = fbm(q + w * 1.8);
@@ -42,7 +42,7 @@ void sky() {
 		COLOR = mix(tint_a, tint_b, smoothstep(0.38, 0.62, w)) * wisp * mix(0.25, 1.1, dark) + vec3(0.9, 0.35, 0.25) * pow(cloud, 5.0) * dark * 0.2;
 		ALPHA = 1.0;
 	} else {
-		vec3 c = HALF_RES_COLOR.rgb + vec3(0.0015, 0.002, 0.006);
+		vec3 c = QUARTER_RES_COLOR.rgb + vec3(0.0015, 0.002, 0.006);
 		c += stars(EYEDIR, 70.0, 0.93) + stars(EYEDIR, 150.0, 0.95) * 0.5;
 		if (LIGHT0_ENABLED) {
 			float s = max(0.0, dot(EYEDIR, LIGHT0_DIRECTION));

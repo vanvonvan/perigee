@@ -223,6 +223,9 @@ func _show_rocks(s: Sim) -> void:
 	var used := [0, 0, 0, 0, 0, 0]
 	for r in s.rocks:
 		var n: int = used[r.shape]
+		# Never let a rock swallow the camera.
+		if r.pos.distance_squared_to(camera.position) < pow(r.r * 1.35 + 2.0, 2.0):
+			continue
 		if n >= 260:
 			continue
 		used[r.shape] = n + 1
