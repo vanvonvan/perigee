@@ -1,0 +1,463 @@
+class_name Sim
+extends RefCounted
+## The rules of the game, with no drawing and no sound. Call step() with the
+## player's Controls; read the state, and drain `events` for what happened.
+
+enum { FLYING, DRIFTING, ARRIVED, LOST }
+enum { ROCK, FUEL_ROCK }
+enum { FUEL, REPAIR }
+
+const SHIP_R := 1.5          # smaller than the ship looks, so close calls are forgiven
+const CRUISE := 150.0
+const BOOST := 310.0
+const BRAKE := 95.0
+const FIELD_R := 700.0       # rocks live inside this distance
+const FIELD_N := 420
+const BOLT_SPEED := 1100.0
+const BOLT_LIFE := 0.75
+const FIRE_EVERY := 0.105
+const FUEL_SECONDS := 42.0   # a full tank at cruising speed
+const DRIFT_SECONDS := 10.0
+const NEAR_GAP := 10.0
+const MAX_PITCH := 1.35
+const UNITS_PER_MILE := 10.0
+
+class Controls:
+	var stick := Vector2.ZERO    # x right, y up, length up to 1
+	var aim := Vector3.ZERO      # the point in the world to shoot at
+	var fire := false
+	var boost := false
+	var brake := false
+
+class Rock:
+	var pos: Vector3
+	var vel: Vector3
+	var r: float
+	var hp: int
+	var kind := ROCK
+	var id: int
+	var shape: int
+	var axis: Vector3
+	var spin: float
+	var age := 0.0
+	var heat := 0.0          # 0..1, how soon it will hit the ship
+	var flash := 0.0
+	var closing := false
+	var threat := false
+	var dead := false
+
+class Pickup:
+	var pos: Vector3
+	var kind: int
+	var age := 0.0
+
+class Bolt:
+	var pos: Vector3
+	var vel: Vector3
+	var life := BOLT_LIFE
+
+var rng := RandomNumberGenerator.new()
+var state := FLYING
+var time := 0.0
+var pos := Vector3.ZERO
+var yaw := 0.0
+var pitch := 0.0
+var turn := Vector2.ZERO     # turning speed now, for banking the ship
+var speed := CRUISE
+var hull := 100.0
+var fuel := 100.0
+var drift_left := DRIFT_SECONDS
+var safe := 0.0              # seconds left without damage after a hit
+var boosting := false
+var braking := false
+
+var planet_pos: Vector3
+var planet_r := 900.0
+var start_gap: float
+var best_gap: float
+
+var score := 0.0
+var chain := 0.0             # builds the multiplier; a hit empties it
+var kills := 0
+var nears := 0
+var hits := 0
+var lost_to := ""
+
+var rocks: Array[Rock] = []
+var pickups: Array[Pickup] = []
+var bolts: Array[Bolt] = []
+var events: Array[Dictionary] = []
+
+var _next_id := 0
+var _gun := 0
+var _reload := 0.0
+var _path_in := 1.0
+var _threat_in := 2.5
+var _fuel_in := 5.0
+var _repair_in := 20.0
+
+func _init(seed_value: int, distance := 12500.0) -> void:
+	rng.seed = seed_value
+	# The planet is off to one side, so that finding it is the first thing to do.
+	var side := -1.0 if rng.randf() < 0.5 else 1.0
+	planet_pos = Vector3(side * 0.42, 0.10, -1.0).normalized() * (distance + planet_r)
+	start_gap = gap()
+	best_gap = start_gap
+	for i in FIELD_N:
+		var p := _in_ball(FIELD_R)
+		if p.length() > 130.0:
+			_add_rock(p, _in_ball(9.0), _size())
+
+func basis() -> Basis:
+	return Basis.from_euler(Vector3(pitch, yaw, 0.0))
+
+func forward() -> Vector3:
+	return -basis().z
+
+func velocity() -> Vector3:
+	return forward() * speed
+
+## How far there is still to fly before the planet catches the ship.
+func gap() -> float:
+	return maxf(0.0, pos.distance_to(planet_pos) - planet_r - 320.0)
+
+func progress() -> float:
+	return 1.0 - best_gap / start_gap
+
+func multiplier() -> int:
+	return 1 + mini(4, int(chain / 4.0))
+
+func over() -> bool:
+	return state == ARRIVED or state == LOST
+
+func step(dt: float, c: Controls) -> void:
+	time += dt
+	if over():
+		_step_after(dt)
+		return
+	_fly(dt, c)
+	_burn(dt)
+	if over():
+		return
+	_shoot(dt, c)
+	_move_bolts(dt)
+	_move_rocks(dt)
+	_take_pickups(dt)
+	_spawn(dt)
+	_measure()
+
+func _step_after(dt: float) -> void:
+	if state == ARRIVED:
+		speed = lerpf(speed, 40.0, 1.0 - exp(-dt * 1.5))
+		pos += velocity() * dt
+	for r in rocks:
+		r.pos += r.vel * dt
+		r.heat = 0.0
+	_move_bolts(dt)
+
+func _fly(dt: float, c: Controls) -> void:
+	var drifting := state == DRIFTING
+	boosting = c.boost and not drifting
+	braking = c.brake and not boosting and not drifting
+	var want := BOOST if boosting else (BRAKE if braking else CRUISE)
+	if drifting:
+		want = 80.0
+	speed = lerpf(speed, want, 1.0 - exp(-dt * (0.35 if drifting else 2.6)))
+	var stick := c.stick.limit_length(1.0)
+	var rate := Vector2(1.45, 1.2)
+	if boosting:
+		rate *= 0.62
+	elif braking:
+		rate *= 1.3
+	elif drifting:
+		rate *= 0.4
+	turn = turn.lerp(stick * rate, 1.0 - exp(-dt * 7.0))
+	yaw = wrapf(yaw - turn.x * dt, -PI, PI)
+	pitch = clampf(pitch + turn.y * dt, -MAX_PITCH, MAX_PITCH)
+	pos += velocity() * dt
+	safe = maxf(0.0, safe - dt)
+
+func _burn(dt: float) -> void:
+	if state == DRIFTING:
+		drift_left -= dt
+		if drift_left <= 0.0:
+			_lose("OUT OF FUEL")
+		return
+	var burn := 100.0 / FUEL_SECONDS
+	if boosting:
+		burn *= 2.7
+	elif braking:
+		burn *= 0.8
+	var before := fuel
+	fuel = maxf(0.0, fuel - burn * dt)
+	if before >= 25.0 and fuel < 25.0:
+		events.append({t = "low_fuel"})
+	if fuel <= 0.0:
+		state = DRIFTING
+		drift_left = DRIFT_SECONDS
+		events.append({t = "drift"})
+
+func _shoot(dt: float, c: Controls) -> void:
+	_reload = maxf(0.0, _reload - dt)
+	if not c.fire or _reload > 0.0:
+		return
+	_reload = FIRE_EVERY
+	_gun = 1 - _gun
+	var b := basis()
+	var from := pos + b * Vector3(1.9 if _gun == 1 else -1.9, -0.2, -1.5)
+	var dir := (c.aim - from).normalized()
+	if dir.dot(-b.z) < 0.2:
+		dir = -b.z
+	dir = _assist(from, dir)
+	var bolt := Bolt.new()
+	bolt.pos = from
+	bolt.vel = dir * BOLT_SPEED
+	bolts.append(bolt)
+	events.append({t = "shot", pos = from})
+
+## Nudges a shot onto a rock that is very nearly under the aim, leading it.
+func _assist(from: Vector3, dir: Vector3) -> Vector3:
+	var best := 0.0
+	var out := dir
+	for r in rocks:
+		var d := r.pos - from
+		var dist := d.length()
+		if dist > 620.0 or dist < 5.0:
+			continue
+		var lead := (d + r.vel * (dist / BOLT_SPEED)).normalized()
+		var room := 0.035 + r.r / dist
+		var off := lead.angle_to(dir) if lead.dot(dir) > 0.9 else 9.0
+		if off < room:
+			var worth := (1.0 - off / room) + r.heat + 60.0 / (dist + 60.0)
+			if worth > best:
+				best = worth
+				out = lead
+	return out
+
+func _move_bolts(dt: float) -> void:
+	for i in range(bolts.size() - 1, -1, -1):
+		var b := bolts[i]
+		b.life -= dt
+		var move := b.vel * dt
+		var hit: Rock = null
+		var hit_at := 2.0
+		for r in rocks:
+			var d := r.pos - b.pos
+			var reach := r.r + 1.3
+			if absf(d.x) > 60.0 or absf(d.y) > 60.0 or absf(d.z) > 60.0:
+				continue
+			var k := clampf(d.dot(move) / move.length_squared(), 0.0, 1.0)
+			if (d - move * k).length_squared() < reach * reach and k < hit_at:
+				hit = r
+				hit_at = k
+		b.pos += move
+		if hit != null:
+			_damage_rock(hit, b.pos - move * (1.0 - hit_at))
+		if hit != null or b.life <= 0.0:
+			bolts.remove_at(i)
+
+func _damage_rock(r: Rock, at: Vector3) -> void:
+	r.hp -= 1
+	r.flash = 1.0
+	r.vel += (r.pos - pos).normalized() * 8.0 / r.r
+	if r.hp > 0:
+		events.append({t = "chip", pos = at, r = r.r})
+		return
+	kills += 1
+	chain += 1.0
+	var worth := int((20 if r.r < 5.0 else (50 if r.r < 10.0 else 120)) * multiplier())
+	score += worth
+	events.append({t = "boom", pos = r.pos, r = r.r, vel = r.vel, kind = r.kind, points = worth})
+	if r.kind == FUEL_ROCK:
+		_add_pickup(r.pos, FUEL)
+	r.dead = true
+	rocks.erase(r)
+
+func _move_rocks(dt: float) -> void:
+	var v := velocity()
+	var i := rocks.size() - 1
+	while i >= 0:
+		var r := rocks[i]
+		r.age += dt
+		if r.flash > 0.0:
+			r.flash = maxf(0.0, r.flash - dt * 7.0)
+		r.pos += r.vel * dt
+		var d := r.pos - pos
+		var d2 := d.length_squared()
+		if d2 > FIELD_R * FIELD_R * 1.1:
+			if r.threat or rocks.size() > FIELD_N:
+				rocks.remove_at(i)
+			else:
+				_recycle(r)
+			i -= 1
+			continue
+		r.heat = 0.0
+		if d2 < 250000.0:
+			var rel := r.vel - v
+			var closing := d.dot(rel) < 0.0
+			var rr := rel.length_squared()
+			if closing and rr > 1.0:
+				var ttc := -d.dot(rel) / rr
+				if ttc < 2.6:
+					var miss := (d + rel * ttc).length() - r.r
+					if miss < 5.0:
+						r.heat = (1.0 - ttc / 2.6) * clampf((5.0 - miss) / 3.0, 0.0, 1.0)
+			# Where was the closest point during this step?
+			var back := clampf(d.dot(rel) / maxf(rr, 1.0), 0.0, dt)
+			var close := (d - rel * back).length() - r.r * 0.9
+			if close < SHIP_R:
+				if _hit_ship(r, close):
+					rocks.remove_at(i)
+					i -= 1
+					if over():
+						return
+					continue
+			elif r.closing and not closing and close < NEAR_GAP + SHIP_R and safe <= 0.0:
+				_near(r, d, close - SHIP_R)
+			r.closing = closing
+		i -= 1
+
+## True if the rock broke on the ship. A glancing touch costs little.
+func _hit_ship(r: Rock, _close: float) -> bool:
+	if safe > 0.0:
+		return false
+	var rel := r.vel - velocity()
+	var d := r.pos - pos
+	var along := absf(d.normalized().dot(rel.normalized()))
+	var graze := along < 0.6
+	var harm := 12.0 if graze else 22.0 + minf(r.r, 14.0) * 1.6
+	hull = maxf(0.0, hull - harm)
+	hits += 1
+	safe = 0.9
+	chain = 0.0
+	events.append({t = "hit", pos = pos + d.normalized() * SHIP_R, harm = harm, graze = graze, side = basis().x.dot(d.normalized())})
+	if hull <= 0.0:
+		_lose("SHIP DESTROYED")
+		return false
+	if graze:
+		r.vel += d.normalized() * 30.0
+		return false
+	events.append({t = "boom", pos = r.pos, r = r.r, vel = r.vel, kind = r.kind, points = 0})
+	return true
+
+func _near(r: Rock, d: Vector3, space: float) -> void:
+	nears += 1
+	chain += 1.5
+	var worth := int(lerpf(60.0, 20.0, clampf(space / NEAR_GAP, 0.0, 1.0))) * multiplier()
+	score += worth
+	events.append({t = "near", pos = r.pos, side = basis().x.dot(d.normalized()), points = worth, r = r.r})
+
+func _take_pickups(dt: float) -> void:
+	for i in range(pickups.size() - 1, -1, -1):
+		var p := pickups[i]
+		p.age += dt
+		var d := pos - p.pos
+		var dist := d.length()
+		if dist < 50.0:
+			p.pos += d.normalized() * minf(dist, (speed * 0.5 + 60.0) * dt)
+		if dist < 11.0:
+			if p.kind == FUEL:
+				fuel = minf(100.0, fuel + 30.0)
+				if state == DRIFTING:
+					state = FLYING
+					score += 250
+					events.append({t = "rescued"})
+			else:
+				hull = minf(100.0, hull + 35.0)
+			score += 25 * multiplier()
+			events.append({t = "pickup", kind = p.kind, pos = p.pos})
+			pickups.remove_at(i)
+		elif dist > 900.0 or (dist > 260.0 and d.dot(forward()) > 0.0):
+			pickups.remove_at(i)
+
+func _measure() -> void:
+	var g := gap()
+	if g < best_gap:
+		score += (best_gap - g) / UNITS_PER_MILE
+		best_gap = g
+	if g <= 0.0:
+		state = ARRIVED
+		var bonus := int(fuel * 10.0 + hull * 5.0)
+		score += bonus
+		events.append({t = "arrived", bonus = bonus})
+
+func _lose(why: String) -> void:
+	state = LOST
+	lost_to = why
+	events.append({t = "lost", pos = pos})
+
+# ---- filling space ----
+
+func _spawn(dt: float) -> void:
+	var p := progress()
+	# Rocks close to the way ahead: these make the flying.
+	_path_in -= dt * speed / CRUISE
+	if _path_in <= 0.0:
+		_path_in = lerpf(0.42, 0.24, p)
+		var at := _ahead(560.0, rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
+		_add_rock(at, _in_ball(10.0), _size())
+	# Rocks thrown at the ship: these stop it from flying straight.
+	_threat_in -= dt
+	if _threat_in <= 0.0:
+		_threat_in = lerpf(1.5, 0.55, p) * rng.randf_range(0.8, 1.2)
+		var at := _ahead(600.0, rng.randf_range(-230.0, 230.0), rng.randf_range(-120.0, 150.0))
+		var pace := rng.randf_range(50.0, 110.0)
+		var meet := pos + velocity() * (600.0 / (speed + pace)) + _in_ball(3.0)
+		var r := _add_rock(at, (meet - at) / (600.0 / (speed + pace)), rng.randf_range(3.5, 8.0))
+		r.threat = true
+	_fuel_in -= dt
+	if _fuel_in <= 0.0:
+		_fuel_in = 10.0
+		var a := rng.randf_range(0.0, TAU)
+		var out := rng.randf_range(40.0, 130.0)
+		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)
+	_repair_in -= dt
+	if _repair_in <= 0.0:
+		_repair_in = 14.0
+		if hull < 80.0:
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
+
+func _ahead(far: float, right: float, up: float) -> Vector3:
+	var b := basis()
+	return pos - b.z * far + b.x * right + b.y * up
+
+func _add_rock(at: Vector3, vel: Vector3, r: float) -> Rock:
+	var k := Rock.new()
+	_next_id += 1
+	k.id = _next_id
+	k.pos = at
+	k.vel = vel
+	k.r = r
+	k.hp = 1 if r < 5.0 else (2 if r < 10.0 else 5)
+	k.shape = rng.randi() % 6
+	k.axis = _in_ball(1.0).normalized()
+	k.spin = rng.randf_range(0.2, 1.4) * 5.0 / r
+	if r > 4.0 and r < 11.0 and rng.randf() < 0.07:
+		k.kind = FUEL_ROCK
+	rocks.append(k)
+	return k
+
+## Moves a rock that was left behind to the edge of the field, mostly ahead.
+func _recycle(r: Rock) -> void:
+	var dir := _in_ball(1.0).normalized()
+	if dir.dot(forward()) < 0.0 and rng.randf() < 0.8:
+		dir = -dir
+	r.pos = pos + dir * FIELD_R
+	r.vel = _in_ball(9.0)
+	r.age = 0.0
+	r.closing = false
+
+func _add_pickup(at: Vector3, kind: int) -> void:
+	var p := Pickup.new()
+	p.pos = at
+	p.kind = kind
+	pickups.append(p)
+
+func _size() -> float:
+	var k := rng.randf()
+	return lerpf(2.2, 6.0, k) if rng.randf() < 0.7 else lerpf(6.0, 19.0, k * k)
+
+func _in_ball(r: float) -> Vector3:
+	var v := Vector3(rng.randfn(), rng.randfn(), rng.randfn()).normalized()
+	return v * r * pow(rng.randf(), 1.0 / 3.0)

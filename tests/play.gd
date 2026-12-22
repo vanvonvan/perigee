@@ -1,0 +1,114 @@
+extends SceneTree
+## Plays the whole game with a pretend mouse and keyboard, without a window.
+
+var failed := 0
+var passed := 0
+var game: Node3D
+
+func ok(yes: bool, what: String) -> void:
+	if yes:
+		passed += 1
+	else:
+		failed += 1
+		printerr("FAIL " + what)
+
+func wait(n: int) -> void:
+	for i in n:
+		await process_frame
+
+func key(k: Key) -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.physical_keycode = k
+		e.keycode = k
+		e.pressed = down
+		Input.parse_input_event(e)
+		await wait(2)
+
+func button(b: MouseButton, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = b
+	e.pressed = down
+	e.position = game.cursor
+	Input.parse_input_event(e)
+	await wait(2)
+
+func mouse(at: Vector2) -> void:
+	var e := InputEventMouseMotion.new()
+	e.position = at
+	e.global_position = at
+	e.relative = Vector2(5, 5)
+	Input.parse_input_event(e)
+	await wait(2)
+
+func _initialize() -> void:
+	await play()
+	print("Results: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+func play() -> void:
+	var save := "user://test_%d.cfg" % OS.get_process_id()
+	game = load("res://main.tscn").instantiate()
+	game.save_path = save
+	root.add_child(game)
+	await wait(5)
+	ok(game.screen == "title", "starts on the title")
+	await button(MOUSE_BUTTON_LEFT, true)
+	ok(game.screen == "play", "a click starts")
+	await wait(5)
+	ok(game.sim.bolts.is_empty(), "the click that starts doesn't shoot")
+	await button(MOUSE_BUTTON_LEFT, false)
+	game.sim.rocks.clear()
+	game.sim._threat_in = 1e9
+	game.sim._path_in = 1e9
+	# Aim: the sight must be exactly where the shots go.
+	var all: Vector2 = root.get_visible_rect().size
+	for at: Vector2 in [all * 0.5, all * Vector2(0.2, 0.3), all * Vector2(0.9, 0.8)]:
+		var back: Vector2 = game.view.camera.unproject_position(game.view.aim_at(at))
+		ok(back.distance_to(at) < 0.5, "aim is exact at %s (got %s)" % [at, back])
+	await mouse(Vector2(all.x * 0.5 + all.y * 0.4, all.y * 0.5))
+	var yaw: float = game.sim.yaw
+	for i in 200:
+		await wait(1)
+		if absf(game.sim.yaw - yaw) > 0.3:
+			break
+	ok(game.sim.yaw < yaw - 0.3, "mouse right turns right")
+	var off: float = game.view.camera.global_basis.z.angle_to(game.sim.basis().z)
+	ok(off < 0.45, "the camera stays behind in a hard turn (%.2f)" % off)
+	await button(MOUSE_BUTTON_LEFT, true)
+	await wait(3)
+	ok(game.sim.bolts.size() > 0, "holding the button shoots")
+	await button(MOUSE_BUTTON_LEFT, false)
+	await key(KEY_ESCAPE)
+	ok(game.screen == "paused", "escape pauses")
+	var t: float = game.sim.time
+	await wait(10)
+	ok(game.sim.time == t, "nothing moves while paused")
+	await key(KEY_ESCAPE)
+	ok(game.screen == "play", "escape flies on")
+	await key(KEY_M)
+	ok(AudioServer.is_bus_mute(0), "M mutes")
+	await key(KEY_M)
+	game.sim.pos = game.sim.planet_pos + Vector3(0, 0, game.sim.planet_r + 321.0)
+	game.sim.yaw = 0.0
+	game.sim.pitch = 0.0
+	await wait(30)
+	ok(game.screen == "end" and game.sim.state == Sim.ARRIVED, "reaching the planet ends the flight")
+	ok(game.best > 0, "the best score is kept")
+	var c := ConfigFile.new()
+	ok(c.load(save) == OK and c.get_value("score", "best_1") == game.best, "and saved")
+	await key(KEY_R)
+	ok(game.screen == "play" and game.sim.state == Sim.FLYING, "R starts again")
+	game.sim.rocks.clear()
+	game.sim.hull = 1.0
+	game.sim._add_rock(game.sim.pos + game.sim.forward() * 20.0, Vector3.ZERO, 5.0)
+	for i in 60:
+		await wait(1)
+		if game.screen == "end":
+			break
+	ok(game.screen == "end" and game.sim.state == Sim.LOST, "a wreck ends the flight")
+	await key(KEY_ESCAPE)
+	ok(game.screen == "title", "escape goes back to the title")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(save))
+	game.queue_free()
+	await wait(2)

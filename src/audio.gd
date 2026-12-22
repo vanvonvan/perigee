@@ -1,0 +1,106 @@
+class_name Audio
+extends Node
+## Plays the sounds that go with what happened in a Sim.
+
+var _s := {}
+var _flat: Array[AudioStreamPlayer] = []
+var _space: Array[AudioStreamPlayer3D] = []
+var _engine := AudioStreamPlayer.new()
+var _rush := AudioStreamPlayer.new()
+var _music := AudioStreamPlayer.new()
+var _alarm_in := 0.0
+var _shots := 0
+
+func _ready() -> void:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "whoosh1", "whoosh2", "hit", "chip", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+		_s[f] = load("res://assets/sounds/%s.wav" % f)
+	for f in ["engine", "rush", "music"]:
+		var w: AudioStreamWAV = _s[f]
+		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		w.loop_begin = 0
+		w.loop_end = int(w.get_length() * w.mix_rate)
+	var lim := AudioEffectHardLimiter.new()
+	AudioServer.add_bus_effect(0, lim)
+	for i in 14:
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_flat.append(p)
+	for i in 18:
+		var p := AudioStreamPlayer3D.new()
+		p.unit_size = 70.0
+		p.attenuation_filter_cutoff_hz = 9000.0
+		p.attenuation_filter_db = -14.0
+		p.panning_strength = 1.6
+		add_child(p)
+		_space.append(p)
+	for k: Array in [[_engine, "engine"], [_rush, "rush"], [_music, "music"]]:
+		k[0].stream = _s[k[1]]
+		k[0].volume_linear = 0.0
+		add_child(k[0])
+		k[0].play()
+
+func play(what: String, volume := 1.0, pitch := 1.0) -> void:
+	for p in _flat:
+		if not p.playing:
+			p.stream = _s[what]
+			p.volume_linear = volume
+			p.pitch_scale = pitch
+			p.play()
+			return
+
+func play_at(what: String, at: Vector3, volume := 1.0, pitch := 1.0) -> void:
+	for p in _space:
+		if not p.playing:
+			p.stream = _s[what]
+			p.position = at
+			p.volume_linear = volume
+			p.pitch_scale = pitch
+			p.play()
+			return
+
+func show_events(s: Sim) -> void:
+	for e in s.events:
+		match e.t:
+			"shot":
+				_shots += 1
+				play("shot%d" % (1 + _shots % 3), 0.34, randf_range(0.94, 1.06))
+			"chip":
+				play_at("chip", e.pos, 0.8, randf_range(0.8, 1.2))
+			"boom":
+				var pick := "boom_big" if e.r > 10.0 else ("boom_mid%d" % (randi() % 2 + 1) if e.r > 5.0 else "boom_small%d" % (randi() % 2 + 1))
+				play_at(pick, e.pos, 1.5, randf_range(0.88, 1.1))
+			"near":
+				play_at("whoosh%d" % (randi() % 2 + 1), s.pos + s.basis().x * signf(e.side) * 26.0, 1.3, clampf(1.45 - e.r * 0.05, 0.6, 1.4) * randf_range(0.93, 1.07))
+			"hit":
+				play("hit", 0.6 if e.graze else 1.0, randf_range(0.92, 1.05))
+			"pickup":
+				play("fuel" if e.kind == Sim.FUEL else "repair", 0.65)
+			"low_fuel":
+				_alarm_in = 0.0
+			"drift":
+				play("powerdown", 0.9)
+			"arrived":
+				play("win", 0.8)
+			"lost":
+				play("lose", 0.8)
+				if s.hull <= 0.0:
+					play("boom_big", 1.0, 0.75)
+
+## `active` is false on the title and when paused.
+func step(s: Sim, dt: float, active: bool) -> void:
+	var flying := active and not s.over()
+	var dry := s.state == Sim.DRIFTING
+	var rush := clampf((s.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), 0.0, 1.0)
+	_ease(_engine, 0.26 if flying and not dry else 0.0, dt)
+	_engine.pitch_scale = clampf(s.speed / Sim.CRUISE, 0.5, 1.9)
+	_ease(_rush, (0.10 + 0.42 * rush) if flying else 0.0, dt)
+	_rush.pitch_scale = 0.9 + 0.35 * rush
+	_ease(_music, 0.0 if not active else (0.12 if s.over() or dry else 0.42), dt * 0.6)
+	if flying and (s.fuel < 25.0 or dry):
+		_alarm_in -= dt
+		if _alarm_in <= 0.0:
+			_alarm_in = 0.55 if dry else lerpf(0.7, 1.5, s.fuel / 25.0)
+			play("alarm", 0.26)
+
+func _ease(p: AudioStreamPlayer, to: float, dt: float) -> void:
+	p.volume_linear = lerpf(p.volume_linear, to, 1.0 - exp(-dt * 6.0))

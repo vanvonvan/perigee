@@ -1,0 +1,7 @@
+.godot/
+.claude/
+build/
+dist/
+shots/
+*.log
+.DS_Store

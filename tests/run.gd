@@ -1,0 +1,201 @@
+extends SceneTree
+## Runs every test without a window: make test
+
+var passed := 0
+var failed := 0
+
+func _initialize() -> void:
+	# "-- bots 0.5" runs one bot; "-- rules" runs everything else.
+	var args := OS.get_cmdline_user_args()
+	if args.size() == 2 and args[0] == "bots":
+		play_bot(float(args[1]))
+		_done()
+		return
+	for m in get_method_list():
+		var n: String = m.name
+		if n.begins_with("test_") and call(n) != true:
+			failed += 1
+			printerr("FAIL %s: did not finish" % n)
+	_done()
+
+func _done() -> void:
+	print("Results: %d passed, %d failed" % [passed, failed])
+	quit(1 if failed > 0 else 0)
+
+func ok(yes: bool, what: String) -> void:
+	if yes:
+		passed += 1
+	else:
+		failed += 1
+		printerr("FAIL " + what)
+
+func empty(seed_value := 1) -> Sim:
+	var s := Sim.new(seed_value)
+	s.rocks.clear()
+	s._path_in = 1e9; s._threat_in = 1e9; s._fuel_in = 1e9; s._repair_in = 1e9
+	return s
+
+func has(s: Sim, t: String) -> bool:
+	return s.events.any(func(e): return e.t == t)
+
+func rock(s: Sim, at: Vector3, r := 4.0) -> Sim.Rock:
+	var k := s._add_rock(at, Vector3.ZERO, r)
+	k.kind = Sim.ROCK
+	return k
+
+func run(s: Sim, c: Sim.Controls, seconds: float) -> void:
+	for i in int(seconds * 60.0):
+		s.step(1.0 / 60.0, c)
+
+func finish(s: Sim, b: Bot) -> void:
+	while not s.over() and s.time < 400.0:
+		s.step(1.0 / 60.0, b.play(s, 1.0 / 60.0))
+		s.events.clear()
+
+func test_never_stops() -> bool:
+	var s := empty()
+	var c := Sim.Controls.new()
+	c.brake = true
+	run(s, c, 5.0)
+	ok(s.speed >= Sim.BRAKE - 1.0, "braking never stops the ship")
+	c.brake = false
+	c.boost = true
+	run(s, c, 3.0)
+	ok(s.speed > 290.0, "boost is fast")
+	return true
+
+func test_steering() -> bool:
+	var s := empty()
+	var c := Sim.Controls.new()
+	c.stick = Vector2(1, 0)
+	run(s, c, 0.5)
+	ok(s.forward().x > 0.3, "stick right turns right")
+	s = empty()
+	c.stick = Vector2(0, 1)
+	run(s, c, 0.5)
+	ok(s.forward().y > 0.3, "stick up climbs")
+	run(s, c, 5.0)
+	ok(s.pitch <= Sim.MAX_PITCH, "the ship never ends upside down")
+	return true
+
+func test_fuel_and_drift() -> bool:
+	var s := empty()
+	var c := Sim.Controls.new()
+	run(s, c, Sim.FUEL_SECONDS + 1.0)
+	ok(s.state == Sim.DRIFTING, "an empty tank means drifting, not losing")
+	ok(has(s, "low_fuel") and has(s, "drift"), "low fuel warns first")
+	s._add_pickup(s.pos + s.forward() * 20.0, Sim.FUEL)
+	run(s, c, 0.5)
+	ok(s.state == Sim.FLYING and s.fuel > 20.0, "fuel rescues a drifting ship")
+	run(s, c, 40.0)
+	ok(s.state == Sim.LOST and s.lost_to == "OUT OF FUEL", "drifting too long loses")
+	return true
+
+func test_boost_burns_more_per_mile() -> bool:
+	var a := empty()
+	var b := empty()
+	var c := Sim.Controls.new()
+	run(a, c, 10.0)
+	c.boost = true
+	run(b, c, 10.0)
+	ok((100.0 - b.fuel) / b.pos.length() > (100.0 - a.fuel) / a.pos.length() * 1.15, "boost costs more per mile")
+	return true
+
+func test_direct_hit_and_graze() -> bool:
+	var s := empty()
+	rock(s, s.pos + s.forward() * 60.0)
+	run(s, Sim.Controls.new(), 1.0)
+	var direct := 100.0 - s.hull
+	ok(direct > 20.0, "a direct hit hurts")
+	s = empty()
+	rock(s, s.pos + s.forward() * 60.0 + Vector3.RIGHT * 4.9)
+	run(s, Sim.Controls.new(), 1.0)
+	var graze := 100.0 - s.hull
+	ok(graze > 0.0 and graze < direct * 0.6, "a graze hurts less (%s, %s)" % [graze, direct])
+	return true
+
+func test_fast_ship_cannot_skip_through() -> bool:
+	for i in 20:
+		var s := empty()
+		s.speed = Sim.BOOST
+		var c := Sim.Controls.new()
+		c.boost = true
+		rock(s, s.pos + s.forward() * (60.0 + i * 0.5), 2.2)
+		run(s, c, 1.0)
+		if s.hits != 1:
+			ok(false, "boosting passed through a small rock")
+			return true
+	ok(true, "")
+	return true
+
+func test_near_miss() -> bool:
+	var s := empty()
+	rock(s, s.pos + s.forward() * 60.0 + Vector3.RIGHT * 11.0)
+	run(s, Sim.Controls.new(), 1.0)
+	ok(s.nears == 1 and s.hull == 100.0, "a close pass counts once")
+	s.chain = 16.0
+	ok(s.multiplier() == 5, "the multiplier stops at 5")
+	rock(s, s.pos + s.forward() * 60.0)
+	run(s, Sim.Controls.new(), 1.0)
+	ok(s.multiplier() == 1, "a hit resets the multiplier")
+	return true
+
+func test_shooting() -> bool:
+	var s := empty()
+	var r := rock(s, s.pos + s.forward() * 300.0)
+	r.kind = Sim.FUEL_ROCK
+	var c := Sim.Controls.new()
+	c.fire = true
+	c.aim = r.pos + Vector3(4, 0, 0)
+	run(s, c, 0.6)
+	ok(s.kills == 1 and s.score > 0.0, "a shot destroys a small rock")
+	ok(s.pickups.size() == 1, "a fuel rock leaves fuel")
+	s = empty()
+	r = rock(s, s.pos + s.forward() * 300.0 + Vector3(90, 0, 0))
+	c.aim = s.pos + s.forward() * 300.0
+	run(s, c, 0.6)
+	ok(s.kills == 0, "aim help doesn't hit rocks far from the aim")
+	return true
+
+func test_score_only_for_getting_closer() -> bool:
+	var s := empty()
+	s.yaw = PI
+	run(s, Sim.Controls.new(), 5.0)
+	ok(s.score == 0.0, "flying away earns nothing")
+	return true
+
+func test_arrival() -> bool:
+	var s := empty()
+	s.pos = s.planet_pos + Vector3(0, 0, s.planet_r + 340.0)
+	s.best_gap = 100.0
+	run(s, Sim.Controls.new(), 1.0)
+	ok(s.state == Sim.ARRIVED and has(s, "arrived"), "reaching the planet wins")
+	return true
+
+func test_doing_nothing_loses() -> bool:
+	var longest := 0.0
+	for i in 12:
+		var s := Sim.new(100 + i)
+		while not s.over():
+			s.step(1.0 / 60.0, Sim.Controls.new())
+			s.events.clear()
+		ok(s.state == Sim.LOST, "no input must lose")
+		longest = maxf(longest, s.time)
+	print("no input: lost after at most %.0f s" % longest)
+	ok(longest < 45.0, "no input loses soon (%.0f s)" % longest)
+	return true
+
+## How often each kind of player should reach planet 1, in 10 flights.
+const EXPECT := {0.0: [1, 7], 0.5: [5, 10], 1.0: [8, 10]}
+
+func play_bot(skill: float) -> void:
+	var won := 0
+	var line := ""
+	for i in 10:
+		var s := Sim.new(200 + i)
+		finish(s, Bot.new(skill, i))
+		if s.state == Sim.ARRIVED:
+			won += 1
+		line += " %s%.0fs/h%.0f/f%.0f/k%d/n%d/hit%d" % ["W" if s.state == Sim.ARRIVED else "L", s.time, s.hull, s.fuel, s.kills, s.nears, s.hits]
+	print("bot %.1f won %d of 10:%s" % [skill, won, line])
+	ok(won >= EXPECT[skill][0] and won <= EXPECT[skill][1], "bot %.1f won %d, expected %s" % [skill, won, EXPECT[skill]])

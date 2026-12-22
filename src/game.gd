@@ -1,0 +1,375 @@
+extends Node3D
+## Ties it together: the rules, the picture, the sound, the player's hands.
+
+const STEER_R := 0.40        # of the screen's height: the cursor this far out turns hardest
+
+var save_path := "user://settings.cfg"
+var sim: Sim
+var bot: Bot
+var view := View.new()
+var hud := Hud.new()
+var audio := Audio.new()
+var post := ColorRect.new()
+var screen := "title"
+var cursor := Vector2.ZERO
+var freeze := 0.0
+var hurt := 0.0
+var hurt_side := 0.0
+var end_age := 0.0
+var best := 0
+var muted := false
+var invert := false
+var lesson := 0
+var lesson_age := 0.0
+var steered := 0.0
+var _keys_steer := false
+var _stick := Vector2.ZERO
+var _hands_off := false
+var _fire_held := false      # a click that started the flight doesn't fire
+
+# For pictures and timing: -- --shots=DIR --at=2,5,9 --bot=0.8 --seed=3 --perf
+var _args := {}
+var _shot_times: Array[float] = []
+var _frames: Array[float] = []
+
+func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		var kv := a.trim_prefix("--").split("=")
+		_args[kv[0]] = kv[1] if kv.size() > 1 else ""
+	add_child(view)
+	add_child(audio)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/post.gdshader")
+	post.material = m
+	post.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(post)
+	layer.add_child(hud)
+	hud.camera = view.camera
+	get_window().min_size = Vector2i(800, 500)
+	_load()
+	_fit_window()
+	if _args.has("shots") or _args.has("perf"):
+		for t in str(_args.get("at", "")).split(",", false):
+			_shot_times.append(float(t))
+		seed(int(_args.get("seed", "1")))
+		_start(true)
+		if _args.has("title"):
+			_to_title()
+		_stage(str(_args.get("stage", "")))
+		if _args.has("perf"):
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	else:
+		_to_title()
+
+## Jumps to a moment worth a picture.
+func _stage(what: String) -> void:
+	match what:
+		"arrive":
+			sim.pos = sim.planet_pos * (1.0 - (sim.planet_r + 320.0 + 900.0) / sim.planet_pos.length())
+			sim.best_gap = sim.gap()
+			sim.yaw = -atan2(sim.planet_pos.x, -sim.planet_pos.z)
+			sim.fuel = 60.0
+			_begin()
+		"drift":
+			sim.fuel = 1.0
+		"wreck":
+			sim.hull = 20.0
+			bot = null
+			lesson = 99
+			_hands_off = true
+
+func _fit_window() -> void:
+	if _testing() or get_window().mode != Window.MODE_WINDOWED:
+		if _args.has("size"):
+			var p := str(_args.size).split("x")
+			get_window().size = Vector2i(int(p[0]), int(p[1]))
+		return
+	var room := DisplayServer.screen_get_usable_rect(get_window().current_screen)
+	var k := minf(room.size.x * 0.85 / 1600.0, room.size.y * 0.85 / 900.0)
+	get_window().size = Vector2i(int(1600 * k), int(900 * k))
+	get_window().position = room.position + (room.size - get_window().size) / 2
+
+func _testing() -> bool:
+	return _args.has("shots") or _args.has("perf")
+
+func _load() -> void:
+	var c := ConfigFile.new()
+	if _testing() or c.load(save_path) != OK:
+		return
+	best = int(c.get_value("score", "best_1", 0))
+	muted = bool(c.get_value("sound", "muted", false))
+	invert = bool(c.get_value("controls", "invert", false))
+	lesson = 99 if bool(c.get_value("play", "knows_how", false)) else 0
+	AudioServer.set_bus_mute(0, muted)
+
+func _save() -> void:
+	if _testing():
+		return
+	var c := ConfigFile.new()
+	c.set_value("score", "best_1", best)
+	c.set_value("sound", "muted", muted)
+	c.set_value("controls", "invert", invert)
+	c.set_value("play", "knows_how", lesson >= 4)
+	c.save(save_path)
+
+func _to_title() -> void:
+	screen = "title"
+	sim = Sim.new(randi())
+	bot = Bot.new(0.9)
+	_begin()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _start(by_bot := false) -> void:
+	sim = Sim.new(int(_args.get("seed", "1")) if _testing() else randi())
+	bot = Bot.new(float(_args.get("bot", "0.8"))) if by_bot else null
+	screen = "play"
+	cursor = get_viewport().get_visible_rect().size * 0.5
+	_fire_held = true
+	steered = 0.0
+	lesson_age = 0.0
+	_begin()
+	if not _testing():
+		get_viewport().warp_mouse(cursor)
+		Input.mouse_mode = Input.MOUSE_MODE_CONFINED_HIDDEN
+
+func _begin() -> void:
+	end_age = 0.0
+	hurt = 0.0
+	freeze = 0.0
+	view.begin(sim)
+	hud.sim = sim
+	hud.begin()
+
+func _pause(on: bool) -> void:
+	if on and screen == "play" and not sim.over():
+		screen = "paused"
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif not on and screen == "paused":
+		screen = "play"
+		_fire_held = true
+		get_viewport().warp_mouse(cursor)
+		Input.mouse_mode = Input.MOUSE_MODE_CONFINED_HIDDEN
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and not _testing():
+		_pause(true)
+
+func _input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion:
+		if screen == "play" and bot == null:
+			if (e as InputEventMouseMotion).relative.length() > 1.0:
+				_keys_steer = false
+			if not _keys_steer:
+				cursor = (e as InputEventMouseMotion).position
+		return
+	if not e.is_pressed() or e.is_echo() or _testing():
+		return
+	var go := false
+	if e is InputEventMouseButton:
+		go = (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+	elif e is InputEventJoypadButton:
+		var b := (e as InputEventJoypadButton).button_index
+		go = b == JOY_BUTTON_A
+		if b == JOY_BUTTON_START:
+			_pause(screen == "play")
+			return
+	elif e is InputEventKey:
+		match (e as InputEventKey).physical_keycode:
+			KEY_ENTER, KEY_KP_ENTER:
+				go = true
+			KEY_ESCAPE:
+				if screen == "end":
+					_to_title()
+				else:
+					_pause(screen == "play")
+				return
+			KEY_R:
+				if screen == "paused" or screen == "end":
+					_start()
+				return
+			KEY_Q:
+				if screen != "play":
+					get_tree().quit()
+				return
+			KEY_M:
+				muted = not muted
+				AudioServer.set_bus_mute(0, muted)
+				_save()
+				return
+			KEY_I:
+				invert = not invert
+				_save()
+				return
+			KEY_F, KEY_F11:
+				var w := get_window()
+				w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+				return
+	if go:
+		if screen == "title" or (screen == "end" and end_age > 1.6):
+			_start()
+		elif screen == "paused":
+			_pause(false)
+
+func _controls(dt: float) -> Sim.Controls:
+	var c := Sim.Controls.new()
+	var all := get_viewport().get_visible_rect().size
+	var mid := all * 0.5
+	var reach := all.y * STEER_R
+	var key := Vector2(
+		float(_down(KEY_D) or _down(KEY_RIGHT)) - float(_down(KEY_A) or _down(KEY_LEFT)),
+		float(_down(KEY_S) or _down(KEY_DOWN)) - float(_down(KEY_W) or _down(KEY_UP))).limit_length(1.0)
+	var pad := Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
+	if pad.length() > 0.18:
+		key = pad.limit_length(1.0)
+	if key != Vector2.ZERO:
+		_keys_steer = true
+	if _keys_steer:
+		_stick = _stick.lerp(key, 1.0 - exp(-dt * (6.0 if key != Vector2.ZERO else 9.0)))
+		cursor = mid + _stick * reach
+	var d := (cursor - mid) / reach
+	var far := d.length()
+	if far > 0.04:
+		d = d / far * pow(clampf((far - 0.04) / 0.96, 0.0, 1.0), 1.25)
+	else:
+		d = Vector2.ZERO
+	c.stick = Vector2(d.x, d.y if invert else -d.y)
+	c.aim = view.aim_at(cursor)
+	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _down(KEY_J) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.4 or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
+	if not trigger:
+		_fire_held = false
+	c.fire = trigger and not _fire_held
+	c.boost = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _down(KEY_SHIFT) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.4
+	c.brake = _down(KEY_SPACE) or _down(KEY_CTRL) or Input.is_joy_button_pressed(0, JOY_BUTTON_B)
+	return c
+
+func _down(k: Key) -> bool:
+	return Input.is_physical_key_pressed(k)
+
+func _process(real: float) -> void:
+	var dt := minf(real, 0.05)
+	if screen != "paused":
+		_advance(dt, real)
+	audio.step(sim, real, screen == "play" or screen == "end")
+	hud.screen = screen
+	view.title = screen == "title"
+	hud.cursor = cursor
+	hud.end_age = end_age
+	hud.best = best
+	hud.muted = muted
+	hud.invert = invert
+	hud.step(real)
+	_capture(real)
+
+func _advance(dt: float, real: float) -> void:
+	var g := dt
+	if freeze > 0.0:
+		freeze -= real
+		g *= 0.08
+	var c: Sim.Controls
+	if bot:
+		c = bot.play(sim, g)
+		c.boost = _args.has("boost")
+		var mid := get_viewport().get_visible_rect().size * 0.5
+		var to := mid + Vector2(c.stick.x, -c.stick.y) * mid.y * 2.0 * STEER_R
+		if c.fire and not view.camera.is_position_behind(c.aim):
+			to = view.camera.unproject_position(c.aim)
+		cursor = cursor.lerp(to, 1.0 - exp(-dt * 12.0))
+	elif _hands_off:
+		c = Sim.Controls.new()
+	else:
+		c = _controls(dt)
+	var parts := maxi(1, ceili(g / 0.017))
+	for i in parts:
+		sim.step(g / parts, c)
+	for e in sim.events:
+		match e.t:
+			"boom":
+				if e.r > 6.0 and e.pos.distance_to(sim.pos) < 260.0:
+					freeze = maxf(freeze, 0.03 if e.r < 10.0 else 0.06)
+			"hit":
+				freeze = 0.09
+				hurt = 0.65 if e.graze else 1.0
+				hurt_side = e.side
+			"arrived", "lost":
+				if screen == "play":
+					_finish()
+	view.show_events(sim)
+	if screen != "title":
+		audio.show_events(sim)
+	hud.show_events()
+	sim.events.clear()
+	view.step(sim, g, real)
+	if screen == "end":
+		end_age += real
+		if end_age > 1.3 and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE and not _testing():
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif screen == "title" and sim.over():
+		_to_title()
+	elif screen == "play":
+		_teach(dt, c)
+	hurt = maxf(0.0, hurt - real * 1.7)
+	var rush := clampf((sim.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), 0.0, 1.0)
+	var m := post.material as ShaderMaterial
+	m.set_shader_parameter("hurt", hurt * hurt)
+	m.set_shader_parameter("hurt_side", hurt_side)
+	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09)
+	m.set_shader_parameter("dim", 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))
+
+func _finish() -> void:
+	screen = "end"
+	hud.new_best = int(sim.score) > best
+	best = maxi(best, int(sim.score))
+	_save()
+
+## One thing at a time, and only until the player has done it.
+func _teach(dt: float, c: Sim.Controls) -> void:
+	lesson_age += dt
+	hud.prompt = ""
+	if bot:
+		return
+	match lesson:
+		0:
+			hud.prompt = "MOVE THE MOUSE TO STEER"
+			steered += c.stick.length() * dt
+			if steered > 0.9:
+				_learned()
+		1:
+			hud.prompt = "HOLD THE LEFT BUTTON TO SHOOT"
+			if sim.kills > 0:
+				_learned()
+		2:
+			hud.prompt = "FOLLOW THE VIOLET MARK TO THE PLANET"
+			if (sim.planet_pos - sim.pos).normalized().dot(sim.forward()) > 0.96 and lesson_age > 2.0:
+				_learned()
+		3:
+			hud.prompt = "FLY INTO GOLD CANS FOR FUEL" if lesson_age > 0.6 else ""
+			if sim.fuel > 99.0 or lesson_age > 14.0 or hud._banner == "FUEL":
+				_learned()
+
+func _learned() -> void:
+	lesson += 1
+	lesson_age = 0.0
+	if lesson >= 4:
+		_save()
+
+func _capture(real: float) -> void:
+	if not _testing():
+		return
+	if _args.has("perf"):
+		if sim.time > 3.0:
+			_frames.append(real * 1000.0)
+		if sim.time > 13.0 or sim.over():
+			_frames.sort()
+			print("frame ms: median %.2f, 99%% %.2f, worst %.2f at %s, %d draw calls" % [_frames[_frames.size() / 2], _frames[int(_frames.size() * 0.99)], _frames[-1], get_window().size, Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)])
+			get_tree().quit()
+		return
+	if _shot_times.is_empty():
+		get_tree().quit()
+		return
+	if sim.time + end_age >= _shot_times[0]:
+		var t: float = _shot_times.pop_front()
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png("%s/%s.png" % [_args.shots, str(t)])

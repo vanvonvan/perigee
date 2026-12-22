@@ -1,0 +1,312 @@
+class_name View
+extends Node3D
+## Draws a Sim: space, rocks, ship, shots, explosions, and the camera behind.
+
+const SUN := Vector3(-0.62, 0.38, 0.32)      # towards the sun, from anywhere
+const HEAT := Color(1.0, 0.42, 0.14)
+const GOLD := Color(1.0, 0.72, 0.15)
+const GREEN := Color(0.2, 1.0, 0.5)
+const SHAPES := 6
+const DUST := 1100
+
+var camera := Camera3D.new()
+var ship := Node3D.new()
+var shake := 0.0
+var jolt := 0.0
+var title := false
+
+var _rocks: Array[MultiMesh] = []
+var _bolts := MultiMesh.new()
+var _dust: ShaderMaterial
+var _flames: Array[MeshInstance3D] = []
+var _flame_mat: ShaderMaterial
+var _engine_light := OmniLight3D.new()
+var _ship_mat: ShaderMaterial
+var _muzzle: MeshInstance3D
+var _muzzle_left := 0.0
+var _blasts: Array[Blast] = []
+var _pickups: Array[Node3D] = []
+var _planet := Node3D.new()
+var _cam_basis := Basis.IDENTITY
+var _bank := 0.0
+var _clock := 0.0
+var _env: Environment
+
+func _ready() -> void:
+	_make_space()
+	var rock_mat := _edges(Color(0.17, 0.17, 0.22), Color(0.26, 0.42, 1.0), 0.012, 1.25)
+	rock_mat.set_shader_parameter("instanced", true)
+	for i in SHAPES:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = Shapes.rock(40 + i)
+		mm.instance_count = 260
+		mm.visible_instance_count = 0
+		_rocks.append(mm)
+		_place(mm, rock_mat)
+	_make_ship()
+	_bolts.transform_format = MultiMesh.TRANSFORM_3D
+	var bolt := BoxMesh.new()
+	bolt.size = Vector3(0.24, 0.24, 1.0)
+	_bolts.mesh = bolt
+	_bolts.instance_count = 64
+	_bolts.visible_instance_count = 0
+	_place(_bolts, _shader("bolt"))
+	var shard := Shapes.rock(99, 8)
+	shard.surface_set_material(0, _edges(Color(0.16, 0.13, 0.13), Color(1.0, 0.35, 0.12), 0.03, 0.5))
+	for i in 16:
+		var b := Blast.new(shard)
+		_blasts.append(b)
+		add_child(b)
+	add_child(camera)
+	camera.far = 24000.0
+	camera.near = 0.3
+	camera.current = true
+
+func _shader(file: String) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/%s.gdshader" % file)
+	return m
+
+func _edges(base: Color, edge: Color, width: float, power: float) -> ShaderMaterial:
+	var m := _shader("edge")
+	m.set_shader_parameter("base", base)
+	m.set_shader_parameter("edge", edge)
+	m.set_shader_parameter("edge_width", width)
+	m.set_shader_parameter("edge_power", power)
+	return m
+
+func _place(mm: MultiMesh, mat: Material) -> void:
+	var n := MultiMeshInstance3D.new()
+	n.multimesh = mm
+	n.material_override = mat
+	n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.custom_aabb = AABB(Vector3.ONE * -40000.0, Vector3.ONE * 80000.0)
+	add_child(n)
+
+func _mesh(mesh: Mesh, mat: Material, parent: Node) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	m.mesh = mesh
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(m)
+	return m
+
+func _make_space() -> void:
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = Sky.new()
+	_env.sky.sky_material = _shader("sky")
+	_env.sky.radiance_size = Sky.RADIANCE_SIZE_64
+	_env.sky.process_mode = Sky.PROCESS_MODE_QUALITY
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	_env.ambient_light_color = Color(0.25, 0.32, 0.6)
+	_env.ambient_light_energy = 0.55
+	_env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	_env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_env.glow_enabled = true
+	_env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	_env.glow_intensity = 0.55
+	_env.glow_bloom = 0.0
+	_env.glow_hdr_threshold = 0.9
+	var we := WorldEnvironment.new()
+	we.environment = _env
+	add_child(we)
+	var sun := DirectionalLight3D.new()
+	sun.light_color = Color(1.0, 0.9, 0.78)
+	sun.light_energy = 3.4
+	sun.look_at_from_position(Vector3.ZERO, -SUN)
+	add_child(sun)
+	# The planet, its air and its rings.
+	add_child(_planet)
+	var ball := SphereMesh.new()
+	ball.radial_segments = 128
+	ball.rings = 64
+	ball.radius = 1.0
+	ball.height = 2.0
+	for k: Array in [["planet", 1.0], ["air", 1.045]]:
+		var mat := _shader(k[0])
+		mat.set_shader_parameter("sun", SUN.normalized())
+		_mesh(ball, mat, _planet).scale = Vector3.ONE * k[1]
+	_mesh(Shapes.ring(1.42, 2.35), _shader("ring"), _planet).rotation = Vector3(0.36, 0, 0.42)
+	# Dust.
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	var quad := QuadMesh.new()
+	mm.mesh = quad
+	mm.instance_count = DUST
+	for i in DUST:
+		mm.set_instance_transform(i, Transform3D.IDENTITY)
+		mm.set_instance_custom_data(i, Color(randf(), randf(), randf(), pow(randf(), 2.0)))
+	_dust = _shader("dust")
+	_place(mm, _dust)
+
+func _make_ship() -> void:
+	add_child(ship)
+	_ship_mat = _edges(Color(0.20, 0.24, 0.33), Color(0.12, 0.75, 1.0), 0.011, 1.3)
+	_mesh(Shapes.ship(), _ship_mat, ship)
+	_mesh(Shapes.canopy(), _edges(Color(0.02, 0.10, 0.16), Color(0.5, 0.95, 1.0), 0.012, 1.2), ship)
+	_flame_mat = _shader("flame")
+	var cone := Shapes.cone()
+	for x: float in [-1.3, 1.3]:
+		var f := _mesh(cone, _flame_mat, ship)
+		f.position = Vector3(x, 0.05, 2.5)
+		_flames.append(f)
+	_engine_light.position = Vector3(0, 0.6, 3.6)
+	_engine_light.light_color = Color(0.3, 0.8, 1.0)
+	_engine_light.omni_range = 9.0
+	ship.add_child(_engine_light)
+	var g := _shader("glow")
+	g.set_shader_parameter("color", Color(0.4, 0.9, 1.0))
+	_muzzle = _mesh(QuadMesh.new(), g, self)
+
+## Starts showing a new flight.
+func begin(s: Sim) -> void:
+	_cam_basis = s.basis()
+	_bank = 0.0
+	shake = 0.0
+	ship.visible = true
+	_planet.position = s.planet_pos
+	_planet.scale = Vector3.ONE * s.planet_r
+	for p in _pickups:
+		p.queue_free()
+	_pickups.clear()
+
+func show_events(s: Sim) -> void:
+	for e in s.events:
+		match e.t:
+			"shot":
+				_muzzle_left = 0.05
+				_muzzle.position = e.pos
+				shake = maxf(shake, 0.10)
+			"chip":
+				_blast(e.pos, 0.9, Vector3.ZERO, HEAT)
+			"boom":
+				_blast(e.pos, e.r, e.vel, GOLD if e.kind == Sim.FUEL_ROCK else HEAT)
+				shake = maxf(shake, clampf(e.r * 9.0 / maxf(20.0, e.pos.distance_to(s.pos)), 0.0, 0.7))
+			"near":
+				shake = maxf(shake, 0.28)
+			"hit":
+				shake = 1.0
+				jolt = -signf(e.side) * 0.22
+				_blast(e.pos, 1.6, s.velocity() * 0.9, Color(0.5, 0.9, 1.0))
+			"pickup":
+				_blast(e.pos, 1.3, s.velocity(), GOLD if e.kind == Sim.FUEL else GREEN)
+			"lost":
+				if s.hull <= 0.0:
+					ship.visible = false
+					for i in 4:
+						_blast(e.pos + Vector3(randfn(0, 2), randfn(0, 2), randfn(0, 2)), 3.0 + i * 2.0, s.velocity() * 0.25, HEAT)
+					shake = 1.4
+
+func _blast(at: Vector3, r: float, drift: Vector3, tint: Color) -> void:
+	var pick := _blasts[0]
+	for b in _blasts:
+		if b.busy() > pick.busy():
+			pick = b
+	pick.fire(at, r, drift, tint)
+
+## `dt` is game time (it slows on big hits), `real` is the clock on the wall.
+func step(s: Sim, dt: float, real: float) -> void:
+	_clock += dt
+	_show_rocks(s)
+	_show_pickups(s)
+	_show_bolts(s)
+	for b in _blasts:
+		b.step(dt)
+	_show_ship(s, dt)
+	_show_camera(s, dt, real)
+
+func _show_rocks(s: Sim) -> void:
+	var used := [0, 0, 0, 0, 0, 0]
+	for r in s.rocks:
+		var n: int = used[r.shape]
+		if n >= 260:
+			continue
+		used[r.shape] = n + 1
+		var grow := minf(1.0, r.age * 1.6 + (1.0 if s.time < 0.5 else 0.0))
+		var b := Basis(r.axis, r.spin * s.time).scaled(Vector3.ONE * r.r * 1.12 * grow)
+		_rocks[r.shape].set_instance_transform(n, Transform3D(b, r.pos))
+		_rocks[r.shape].set_instance_custom_data(n, Color(r.heat, r.flash, 1.0 if r.kind == Sim.FUEL_ROCK else 0.0, 0.0))
+	for i in SHAPES:
+		_rocks[i].visible_instance_count = used[i]
+
+func _show_pickups(s: Sim) -> void:
+	while _pickups.size() < s.pickups.size():
+		var n := Node3D.new()
+		add_child(n)
+		var body := _mesh(Shapes.can(), _edges(Color(0.08, 0.07, 0.05), GOLD, 0.06, 2.4), n)
+		(body.material_override as ShaderMaterial).set_shader_parameter("fade_to", 1500.0)
+		var g := _shader("glow")
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE * 22.0
+		_mesh(q, g, n)
+		_pickups.append(n)
+	for i in _pickups.size():
+		var n := _pickups[i]
+		n.visible = i < s.pickups.size()
+		if not n.visible:
+			continue
+		var p := s.pickups[i]
+		var tint := GOLD if p.kind == Sim.FUEL else GREEN
+		n.position = p.pos
+		var body := n.get_child(0) as MeshInstance3D
+		body.rotation = Vector3(p.age * 1.1, p.age * 1.7, 0)
+		body.scale = Vector3.ONE * 1.5 * minf(1.0, p.age * 2.0)
+		(body.material_override as ShaderMaterial).set_shader_parameter("edge", tint)
+		var glow := (n.get_child(1) as MeshInstance3D).material_override as ShaderMaterial
+		glow.set_shader_parameter("color", tint)
+		glow.set_shader_parameter("power", 0.75 + 0.35 * sin(p.age * 6.0))
+
+func _show_bolts(s: Sim) -> void:
+	var n := mini(s.bolts.size(), 64)
+	for i in n:
+		var b := s.bolts[i]
+		var far := minf(1.0, (Sim.BOLT_LIFE - b.life) * 22.0)
+		var t := Transform3D(Basis.looking_at(b.vel, Vector3.UP if absf(b.vel.normalized().y) < 0.99 else Vector3.RIGHT), b.pos)
+		_bolts.set_instance_transform(i, t.scaled_local(Vector3(1, 1, 3.0 + 13.0 * far)))
+	_bolts.visible_instance_count = n
+	_muzzle_left = maxf(0.0, _muzzle_left - 0.016)
+	_muzzle.visible = _muzzle_left > 0.0 and ship.visible
+	_muzzle.scale = Vector3.ONE * randf_range(2.0, 3.2)
+
+func _show_ship(s: Sim, dt: float) -> void:
+	_bank = lerpf(_bank, -s.turn.x * 0.62, 1.0 - exp(-dt * 8.0))
+	jolt = lerpf(jolt, 0.0, 1.0 - exp(-dt * 5.0))
+	var b := s.basis() * Basis.from_euler(Vector3(s.turn.y * 0.12, -s.turn.x * 0.10, _bank + jolt * 3.0))
+	ship.transform = Transform3D(b, s.pos)
+	# Blink while a hit can't hurt.
+	if not s.over():
+		ship.visible = s.safe <= 0.0 or fmod(s.time, 0.12) < 0.08
+	var dry := s.state == Sim.DRIFTING or (s.state == Sim.LOST and s.fuel <= 0.0)
+	var sputter := 1.0
+	if s.fuel < 12.0 and randf() < 0.25:
+		sputter = 0.2
+	var push := 0.0 if dry else remap(s.speed, Sim.BRAKE, Sim.BOOST, 0.55, 2.3) * sputter
+	for f in _flames:
+		f.scale = Vector3(0.30, 0.28, maxf(0.01, push * 3.6 + sin(_clock * 71.0) * 0.12))
+		f.visible = push > 0.0
+	_flame_mat.set_shader_parameter("power", 0.7 + push * 0.5)
+	_engine_light.light_energy = push * 1.4
+	_ship_mat.set_shader_parameter("edge_power", 0.3 if dry else 1.3)
+
+func _show_camera(s: Sim, dt: float, real: float) -> void:
+	_cam_basis = _cam_basis.orthonormalized().slerp(s.basis(), 1.0 - exp(-dt * 6.5))
+	var rush := clampf((s.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), -0.35, 1.0)
+	camera.fov = 66.0 + 20.0 * rush
+	var b := _cam_basis * Basis(Vector3.BACK, _bank * 0.22)
+	shake = maxf(0.0, shake - real * 1.9)
+	var k := shake * shake
+	var t := _clock * 38.0
+	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
+	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))
+	camera.transform = Transform3D(b, s.pos + _cam_basis * (Vector3(0, 3.9, 16.0 + rush * 2.5) if not title else Vector3(sin(_clock * 0.21) * 9.0, 4.5, 24.0)) + b * wob * 0.22)
+	_dust.set_shader_parameter("eye", camera.position)
+	_dust.set_shader_parameter("velocity", s.velocity())
+	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))
+
+## The point in the world under a place on the screen.
+func aim_at(screen: Vector2) -> Vector3:
+	return camera.project_ray_origin(screen) + camera.project_ray_normal(screen) * 420.0
