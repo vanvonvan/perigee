@@ -67,6 +67,7 @@ func _ready() -> void:
 			_to_title()
 		if _args.has("hull"):
 			sim.hull = float(_args.hull)
+		view.orbit = deg_to_rad(float(_args.get("orbit", "0")))
 		view.zoom = float(_args.get("zoom", "1"))
 		if _args.has("blur"):
 			view.focus.visible = float(_args.blur) > 0.0

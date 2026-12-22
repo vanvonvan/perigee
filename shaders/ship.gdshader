@@ -46,7 +46,7 @@ void fragment() {
 	// A few panels in the other paint, and a band of colour round the nose.
 	light = mix(light, 0.12, step(0.86, tone) * COLOR.a * step(0.5, light));
 	vec3 paint = mix(dark, pale, light) * (0.80 + 0.30 * tone * COLOR.a) * (0.72 + 0.42 * grime);
-	float band = (step(-3.35, local.z) * step(local.z, -3.0) + step(-2.86, local.z) * step(local.z, -2.78)) * step(0.5, COLOR.r);
+	float band = (step(-3.18, local.z) * step(local.z, -2.86) + step(-2.74, local.z) * step(local.z, -2.67)) * step(0.5, COLOR.r);
 	paint = mix(paint, trim * 0.30, band);
 	paint *= (1.0 - 0.75 * seam) * (1.0 - step(0.01, COLOR.b) * 0.9);
 

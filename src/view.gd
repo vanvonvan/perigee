@@ -58,6 +58,7 @@ var _sun := DirectionalLight3D.new()
 var _planet_mat: ShaderMaterial
 var _station: StationView
 var _indoors := 0.0
+var orbit := 0.0             # for pictures: look at the ship from another side
 var _back := 0.0             # how far the camera has pulled back from a crash
 
 func _ready() -> void:
@@ -571,6 +572,8 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 		var most := Station.inner(at) - 5.0
 		if at > -Station.MOUTH and at < Station.LONG and q.length() > most:
 			camera.position = s.station.spot(at, q.limit_length(most))
+	if orbit != 0.0:
+		camera.look_at_from_position(s.pos + s.basis() * Vector3(0, 0.35, 1).normalized().rotated(Vector3.UP, orbit) * 11.0, s.pos)
 	_dust.set_shader_parameter("eye", camera.position)
 	_dust.set_shader_parameter("velocity", s.velocity())
 	_dust.set_shader_parameter("strength", 0.75 + 0.9 * maxf(0.0, rush))
