@@ -113,6 +113,17 @@ func _stage(what: String) -> void:
 			sim._face(-sim.station.place.basis.z)
 			sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 80.0)
 			_begin()
+		"kinds":
+			# A harmless rock, one on its way here and one with fuel, close by.
+			bot = null
+			lesson = 99
+			_hands_off = true
+			for i in 6:
+				var r := sim._add_rock(sim.pos + sim.basis() * Vector3((i % 3 - 1) * 32.0, 26.0 - (i / 3) * 34.0, -125.0), sim.velocity() * 1.0, 9.0 + (i / 3) * 3.0)
+				r.kind = Sim.FUEL_ROCK if i % 3 == 2 else Sim.ROCK
+				r.shape = i + 1
+				if i % 3 == 1:
+					r.vel += (sim.pos - r.pos) / 1.4
 		"rocks":
 			# Rocks blow up ahead, one after another.
 			bot = null

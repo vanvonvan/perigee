@@ -6,7 +6,6 @@ const SUN := Vector3(-0.62, 0.38, 0.32)      # towards the sun, from anywhere
 const HEAT := Color(1.0, 0.42, 0.14)
 const GOLD := Color(1.0, 0.72, 0.15)
 const GREEN := Color(0.2, 1.0, 0.5)
-const SHAPES := 6
 ## For each planet: its dark, middle and light colours, its air, and two for the sky.
 const LOOKS := {
 	1: [Color(0.03, 0.10, 0.20), Color(0.07, 0.42, 0.50), Color(0.86, 0.80, 0.70), Color(0.25, 0.85, 1.0), Color(0.34, 0.09, 0.46), Color(0.03, 0.27, 0.42)],
@@ -63,17 +62,18 @@ var _back := 0.0             # how far the camera has pulled back from a crash
 
 func _ready() -> void:
 	_make_space()
-	var rock_mat := _edges(Color(0.17, 0.17, 0.22), Color(0.26, 0.42, 1.0), 0.012, 1.25)
-	rock_mat.set_shader_parameter("instanced", true)
-	for i in SHAPES:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_custom_data = true
-		mm.mesh = Shapes.rock(40 + i)
-		mm.instance_count = 260
-		mm.visible_instance_count = 0
-		_rocks.append(mm)
-		_place(mm, rock_mat)
+	var rock_mat := _shader("rock")
+	rock_mat.set_shader_parameter("stone", Boulder.stone())
+	for kind: Array in Boulder.make_all():
+		for mesh: ArrayMesh in kind:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = mesh
+			mm.instance_count = 200
+			mm.visible_instance_count = 0
+			_rocks.append(mm)
+			_place(mm, rock_mat)
 	_tails.transform_format = MultiMesh.TRANSFORM_3D
 	_tails.use_custom_data = true
 	_tails.mesh = Shapes.cone()
@@ -422,16 +422,20 @@ static func hidden_by_walls(s: Sim, r: Sim.Rock) -> bool:
 	return at > -Station.MOUTH and at < Station.LONG
 
 func _show_rocks(s: Sim) -> void:
-	var used := [0, 0, 0, 0, 0, 0]
+	var used := PackedInt32Array()
+	used.resize(_rocks.size())
 	var tails := 0
 	for r in s.rocks:
-		var n: int = used[r.shape]
+		# How big it looks decides how fine it is drawn.
+		var looks := r.pos.distance_to(camera.position) / r.r
+		var set_ := (r.shape % Boulder.KINDS) * 3 + (0 if looks < 16.0 else (1 if looks < 45.0 else 2))
+		var n := used[set_]
 		# Never let a rock swallow the camera.
 		if r.pos.distance_squared_to(camera.position) < pow(r.r * 1.35 + 2.0, 2.0):
 			continue
-		if n >= 260 or hidden_by_walls(s, r):
+		if n >= 200 or hidden_by_walls(s, r):
 			continue
-		used[r.shape] = n + 1
+		used[set_] = n + 1
 		# New rocks fade in at their full size. Growing would look like rushing
 		# closer, and the end of it like braking.
 		var seen := smoothstep(0.0, 1.0, r.age / 1.1 + (1.0 if r.age >= s.time - 0.02 else 0.0))
@@ -440,9 +444,9 @@ func _show_rocks(s: Sim) -> void:
 			_tails.set_instance_transform(tails, Transform3D(along, r.pos).scaled_local(Vector3(r.r * 0.85, r.r * 0.85, 14.0 + r.r * 9.0)))
 			_tails.set_instance_custom_data(tails, Color(seen, 0, 0, 0))
 			tails += 1
-		_rocks[r.shape].set_instance_transform(n, rock_place(r, s.time))
-		_rocks[r.shape].set_instance_custom_data(n, Color(r.heat, r.flash, 1.0 if r.kind == Sim.FUEL_ROCK else 0.0, seen))
-	for i in SHAPES:
+		_rocks[set_].set_instance_transform(n, rock_place(r, s.time))
+		_rocks[set_].set_instance_custom_data(n, Color(r.heat, r.flash, (1.0 if r.kind == Sim.FUEL_ROCK else 0.0) + fmod(r.id * 0.618, 1.0) * 0.98, seen))
+	for i in _rocks.size():
 		_rocks[i].visible_instance_count = used[i]
 	_tails.visible_instance_count = tails
 

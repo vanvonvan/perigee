@@ -790,7 +790,7 @@ func _add_rock(at: Vector3, vel: Vector3, r: float) -> Rock:
 	k.vel = vel
 	k.r = r
 	k.hp = 1 if r < 5.0 else (2 if r < 10.0 else 5)
-	k.shape = rng.randi() % 6
+	k.shape = rng.randi()
 	k.axis = _in_ball(1.0).normalized()
 	k.spin = rng.randf_range(0.2, 1.4) * 5.0 / r
 	if r > 4.0 and r < 11.0 and rng.randf() < 0.07:
