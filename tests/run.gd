@@ -716,6 +716,24 @@ func test_dead_star_pulls_and_throws() -> bool:
 	ok(s.state == Sim.FLYING, "there is time to steer clear")
 	return true
 
+## The user's wish: shots curve near a dead star.
+func test_shots_curve_round_dead_stars() -> bool:
+	var angles: Array[float] = []
+	for off: float in [0.0, 110.0, 200.0, 700.0]:
+		var s := star_sim(off)
+		s.stars[0].pos = Vector3(off, 0, -350)
+		var b := Sim.Bolt.new()
+		b.vel = Vector3(0, 0, -Sim.BOLT_SPEED)
+		s.bolts.append(b)
+		for i in 40:
+			s._move_bolts(1.0 / 60.0)
+		ok(s.bolts.is_empty() == (off == 0.0), "only a shot right at it is swallowed (%.0f)" % off)
+		if off > 0.0:
+			angles.append(rad_to_deg(b.vel.angle_to(Vector3(0, 0, -1))))
+			ok(absf(b.vel.length() - Sim.BOLT_SPEED) < 0.1 and b.vel.x >= 0.0, "it keeps its speed and bends inwards")
+	ok(angles[0] > 35.0 and angles[1] > 10.0 and angles[1] < angles[0] and angles[2] == 0.0, "the closer, the sharper (%s)" % [angles])
+	return true
+
 func test_dead_star_swallows_rocks() -> bool:
 	var s := star_sim(0.0)
 	var r := rock(s, Vector3(90, 0, -700))

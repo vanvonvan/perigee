@@ -18,6 +18,7 @@ const STEEL_CRASH := 9
 const STAR_CRASH := 10
 const PULL := 1.1e6          # of a dead star: speed towards it, times the distance squared
 const PULL_FAR := 640.0
+const SHOT_BEND := 27.0       # how sharply shots curve round a star
 const NO_RETURN := 86.0      # here it pulls as fast as the ship can fly; boosting helps a little longer
 const SWING_R := 200.0       # pass a star closer than this and it throws you on
 const SURGE := 330.0
@@ -393,6 +394,10 @@ func _move_bolts(dt: float) -> void:
 	for i in range(bolts.size() - 1, -1, -1):
 		var b := bolts[i]
 		b.life -= dt
+		b.vel = _bent(b.pos, b.vel, dt)
+		if b.vel == Vector3.ZERO:
+			bolts.remove_at(i)
+			continue
 		var move := b.vel * dt
 		var hit: Rock = null
 		var hit_at := 2.0
@@ -1060,6 +1065,19 @@ func _add_star() -> void:
 	if rng.randf() < 0.6:
 		_add_pickup(s.pos - side * 165.0, FUEL)
 
+## A shot's way near dead stars: it curves, keeps its speed, and is gone (zero)
+## once it is inside. Much stronger than in life, or nobody would see it.
+func _bent(at: Vector3, vel: Vector3, dt: float) -> Vector3:
+	for s in stars:
+		var d := s.pos - at
+		var far := d.length()
+		if far < s.r:
+			return Vector3.ZERO
+		if far < 480.0:
+			var pace := vel.length()
+			vel = (vel + d / far * pace * pace * SHOT_BEND / (far * far) * dt).normalized() * pace
+	return vel
+
 ## Everything falls towards a star. Whoever passes close and gets away again is
 ## thrown on: fast for some seconds, for no fuel.
 func _pull(dt: float) -> void:
@@ -1176,6 +1194,10 @@ func _move_raiders(dt: float) -> void:
 		var k := slugs[i]
 		k.life -= dt
 		var from := k.pos - pos
+		k.vel = _bent(k.pos, k.vel, dt)
+		if k.vel == Vector3.ZERO:
+			slugs.remove_at(i)
+			continue
 		k.pos += k.vel * dt
 		if k.life <= 0.0 or _slug_hits_rock(k):
 			slugs.remove_at(i)

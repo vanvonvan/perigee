@@ -39,6 +39,8 @@ var _blasts: Array[Blast] = []
 var _pickups: Array[Node3D] = []
 var _raiders: Array[Node3D] = []
 var _stars: Array[MeshInstance3D] = []
+var _trails: Array[Dictionary] = []      # of shots that curve round a star
+var _trail_mesh := ImmediateMesh.new()
 var _raider_mat: ShaderMaterial
 var _slugs := MultiMesh.new()
 var _waves: Array[MeshInstance3D] = []
@@ -125,6 +127,9 @@ func _ready() -> void:
 	_slugs.instance_count = 64
 	_slugs.visible_instance_count = 0
 	_place(_slugs, _shader("slug"))
+	var ribbon := _mesh(_trail_mesh, _shader("trail"), self)
+	ribbon.custom_aabb = AABB(Vector3.ONE * -40000.0, Vector3.ONE * 80000.0)
+	(ribbon.material_override as ShaderMaterial).render_priority = 1
 	_raider_mat = _shader("ship")
 	_raider_mat.set_shader_parameter("trim", Color(1.0, 0.16, 0.06))
 	_raider_mat.set_shader_parameter("heat", 1.0)
@@ -423,6 +428,7 @@ func begin(s: Sim) -> void:
 		p.queue_free()
 	_pickups.clear()
 	_later.clear()
+	_trails.clear()
 	_sway = Vector3.ZERO
 	_roll = 0.0
 	_roll_speed = 0.0
@@ -522,6 +528,7 @@ func step(s: Sim, dt: float, real: float) -> void:
 	_show_ship(s, dt)
 	_show_camera(s, dt, real)
 	_show_stars(s)
+	_show_trails(s, dt)
 	_planet_mat.set_shader_parameter("turned", _clock * 0.004)
 	if arriving >= 0.0:
 		_show_arrival(s, real)
@@ -677,6 +684,50 @@ func _show_stars(s: Sim) -> void:
 		m.set_shader_parameter("there", smoothstep(0.0, 1.2, k.age))
 	if not s.over():
 		shake = maxf(shake, s.near_star * s.near_star * 0.62)
+
+## Near a dead star shots leave a glowing trail, so that the curve can be seen.
+func _show_trails(s: Sim, dt: float) -> void:
+	_trail_mesh.clear_surfaces()
+	if s.stars.is_empty() and _trails.is_empty():
+		return
+	var known := {}
+	for t in _trails:
+		known[t.shot] = t
+		t.left -= dt
+	for shot: RefCounted in (s.bolts as Array) + (s.slugs as Array):
+		var at: Vector3 = shot.pos
+		if not s.stars.any(func(k: Sim.Star) -> bool: return k.pos.distance_squared_to(at) < 230400.0):
+			continue
+		if not known.has(shot):
+			known[shot] = {shot = shot, points = PackedVector3Array(), left = 0.0, hue = Color(0.25, 0.8, 1.0) if shot is Sim.Bolt else Color(1.0, 0.15, 0.05)}
+			_trails.append(known[shot])
+		var points: PackedVector3Array = known[shot].points
+		points.append(at)
+		if points.size() > 34:
+			points.remove_at(0)
+		known[shot].points = points
+		known[shot].left = 0.45
+	_trails = _trails.filter(func(t: Dictionary) -> bool: return t.left > 0.0)
+	for t in _trails:
+		var points: PackedVector3Array = t.points
+		if points.size() < 2:
+			continue
+		_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+		for i in points.size():
+			var along := points[mini(i + 1, points.size() - 1)] - points[maxi(i - 1, 0)]
+			var to := points[i] - camera.position
+			var side := along.cross(to).normalized() * clampf(to.length() * 0.0045, 0.3, 4.0)
+			var a: float = float(i) / points.size() * minf(1.0, t.left / 0.4)
+			# The hole hides what is behind it.
+			for k in s.stars:
+				var d := k.pos - camera.position
+				if to.length() > d.length() and to.angle_to(d) < asin(minf(1.0, k.r * 1.05 / d.length())):
+					a = 0.0
+			for y in 2:
+				_trail_mesh.surface_set_color(Color(t.hue, a))
+				_trail_mesh.surface_set_uv(Vector2(0, y))
+				_trail_mesh.surface_add_vertex(points[i] + side * (y * 2.0 - 1.0))
+		_trail_mesh.surface_end()
 
 func _show_raiders(s: Sim) -> void:
 	while _raiders.size() < s.raiders.size():

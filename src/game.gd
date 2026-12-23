@@ -190,6 +190,13 @@ func _stage(what: String) -> void:
 				r.age = 9.0
 			for p in sim.pickups:
 				p.pos -= back
+			if _args.has("fan"):         # a fan of shots, to see them curve
+				for i in 40:
+					var shot := Sim.Bolt.new()
+					shot.life = 0.75
+					shot.pos = sim.pos + sim.basis() * Vector3(-160.0 + i * 11.0, -14, -40)
+					shot.vel = way * Sim.BOLT_SPEED
+					sim.bolts.append(shot)
 			_begin()
 		"machine":
 			# Cinder's machines (--flight=5): --s=0 arms, 1 wheels, 2 scissors, --boom blows it up.
