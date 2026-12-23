@@ -45,6 +45,9 @@ const RAIDER_R := 9.0         # raiders: they fly past and shoot, and never turn
 const SLUG_SPEED := 380.0
 const CHARGE := 0.55          # their guns glow this long before a burst
 const LAST := 7              # the planet where all the dangers work together
+const ENDLESS := 8           # from planet to planet, until the ship is lost
+const STRETCH := 8500.0      # how far apart the planets are there
+const JUMP_AT := 1000.0      # so close to a planet the ship jumps on to the next
 const POST_R := 112.0        # how far out guards circle: a fuel blast in the middle gets them
 const JOLT := 190.0            # how fast a fuel blast throws a sphere of steel, right beside it
 const UNITS_PER_MILE := 10.0
@@ -150,6 +153,11 @@ var level := 1
 var field_n := FIELD_N
 var swarms := 0
 var _swarm_in := 500.0       # units of flight until the next swarm
+var world := 1               # whose sky and planet are seen
+var jumps := 0               # endless: planets left behind
+var mix: Array[int] = []     # endless: the dangers here, called by the planet that brought them
+var miles := 0.0
+var _worlds: Array[int] = [] # endless: still to come before any comes again
 var station: Station         # null when the flight has none
 var inside := false          # in the station's tunnel
 var tunnel_hits := 0
@@ -206,10 +214,18 @@ func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	level = level_
 	if level == 3:
 		field_n = 560
+	world = level
 	if level == LAST:
 		distance = 15000.0
 		_swarm_in = 150.0
 		_star_in = 100.0
+	if level == ENDLESS:
+		distance = STRETCH
+		_choose()
+	_enter(distance)
+
+## A new piece of space: a planet far ahead, and rocks all round.
+func _enter(distance: float) -> void:
 	# The planet is off to one side, so that finding it is the first thing to do.
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
 	planet_pos = Vector3(side * 0.42, 0.10, -1.0).normalized() * (distance + planet_r)
@@ -221,10 +237,75 @@ func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	elif level == LAST:
 		var way := planet_pos.normalized()
 		station = Station.new(way * 4000.0, way)
+	elif level == ENDLESS and mix.has(2):
+		var way := planet_pos.normalized()
+		station = Station.new(way * 1900.0, way)
 	for i in field_n:
 		var p := _in_ball(FIELD_R)
 		if p.length() > 130.0:
 			_add_rock(p, _in_ball(9.0), _size())
+
+## Endless: which planet comes next, and what waits there. It always brings its
+## own danger; later others join in.
+func _choose() -> void:
+	if _worlds.is_empty():
+		_worlds = [1, 2, 3, 4, 5, 6, 7]
+	# Gently at first: the station comes second at the earliest.
+	var easy := _worlds.filter(func(w: int) -> bool: return w < 5 and (w != 2 or jumps > 0)) if jumps < 2 else _worlds
+	world = easy[rng.randi() % easy.size()]
+	_worlds.erase(world)
+	mix.clear()
+	if world > 1 and world < 7:
+		mix.append(world)
+	var count := 1 + mini(2, jumps / 3) + (1 if world == 7 and jumps > 3 else 0)
+	var others: Array[int] = [3, 4, 5, 6]
+	while mix.size() < count and not others.is_empty():
+		var k := others[rng.randi() % others.size()]
+		others.erase(k)
+		# Machines and dead stars together could leave no way through.
+		if not mix.has(k) and not (k == 5 and mix.has(6) or k == 6 and mix.has(5)):
+			mix.append(k)
+
+## Fuel gets short in the endless flight: less in every can.
+func _can_worth() -> float:
+	return maxf(0.3, 1.0 - 0.09 * jumps) if level == ENDLESS else 1.0
+
+## Just before the planet the ship is flung on to the next. Whatever was near
+## stays behind; hull, points and what is left of the fuel come along.
+func _jump() -> void:
+	jumps += 1
+	_choose()
+	var worth := 250 * jumps
+	score += worth
+	fuel = minf(100.0, fuel + 25.0 * _can_worth())
+	if state == DRIFTING:
+		state = FLYING
+		drift_left = DRIFT_SECONDS
+	pos = Vector3.ZERO
+	yaw = 0.0
+	pitch = 0.0
+	turn = Vector2.ZERO
+	push = Vector3.ZERO
+	_fall = Vector3.ZERO
+	surge = 0.0
+	near_star = 0.0
+	inside = false
+	_guided = false
+	station = null
+	_posted = false
+	for a: Array in [rocks, pickups, bolts, waves, raiders, slugs, stars, events]:
+		a.clear()
+	_swarm_in = 150.0
+	_star_in = 100.0
+	_machine_in = 300.0
+	_raid_in = 4.0
+	_steel_in = 900.0
+	_threat_in = 2.5
+	_cross_in = 4.0
+	_enter(STRETCH)
+	for r in rocks:
+		r.age = 9.0              # there already, not fading in
+	events.append({t = "jump", points = worth})
 
 func basis() -> Basis:
 	return Basis.from_euler(Vector3(pitch, yaw, 0.0))
@@ -242,10 +323,20 @@ func gap() -> float:
 func progress() -> float:
 	return 1.0 - best_gap / start_gap
 
+## How hard things are, 0..1: more towards the planet, or with every jump.
+func hardness() -> float:
+	return minf(1.0, (jumps + progress()) * 0.13) if level == ENDLESS else progress()
+
+## Do raiders guard the fuel and the station, and does steel turn round stars?
+func guarded() -> bool:
+	return level == LAST or level == ENDLESS and jumps >= 4
+
 ## Is this danger about here? Each is called by the planet that brought it. On
 ## the last one they come in turns, and work together: guarded swarms, a guarded
 ## station (its own thing), dead stars in steel rings, machines and raiders.
 func brings(danger: int) -> bool:
+	if level == ENDLESS:
+		return mix.has(danger)
 	if level != LAST:
 		return level == danger
 	var flown := start_gap - best_gap
@@ -273,7 +364,7 @@ func step(dt: float, c: Controls) -> void:
 		_touch_station(from, dt)
 		if over():
 			return
-	if level == 6 or level == LAST:
+	if level >= 6:
 		_pull(dt)
 		if over():
 			return
@@ -746,7 +837,7 @@ func _take_pickups(dt: float) -> void:
 			p.pos += d.normalized() * minf(dist, speed * lerpf(0.55, 1.7, k) * dt)
 		if dist < TAKE_R:
 			if p.kind == FUEL:
-				fuel = minf(100.0, fuel + 26.0)
+				fuel = minf(100.0, fuel + 26.0 * _can_worth())
 				if state == DRIFTING:
 					state = FLYING
 					score += 250
@@ -763,7 +854,12 @@ func _measure() -> void:
 	var g := gap()
 	if g < best_gap:
 		score += (best_gap - g) / UNITS_PER_MILE
+		miles += (best_gap - g) / UNITS_PER_MILE
 		best_gap = g
+	if level == ENDLESS:
+		if g <= JUMP_AT:
+			_jump()
+		return
 	if g <= 0.0:
 		state = ARRIVED
 		var bonus := int(fuel * 10.0 + hull * 5.0)
@@ -978,7 +1074,7 @@ func _spawn(dt: float) -> void:
 	while refill and rocks.size() < field_n - 60:      # the station used some up
 		var lost := _add_rock(pos, _in_ball(9.0), _size())
 		_recycle(lost)
-	var p := progress()
+	var p := hardness()
 	# Rocks close to the way ahead: these make the flying.
 	_path_in -= dt * speed / CRUISE
 	if _path_in <= 0.0:
@@ -999,7 +1095,7 @@ func _spawn(dt: float) -> void:
 		_raid_in -= dt
 		if _raid_in <= 0.0:
 			_raid()
-	if level == LAST and not _posted and station.along(pos) > -1700.0:
+	if station and guarded() and not _posted and station.along(pos) > -1700.0:
 		_posted = true
 		_post_guards(station.spot(-Station.MOUTH - 430.0, Vector2.ZERO), -station.place.basis.z, 3, 150.0)
 	_steel_in -= dt * speed
@@ -1008,7 +1104,7 @@ func _spawn(dt: float) -> void:
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
-		_threat_in = lerpf(1.35, 0.5, p) * ([1.0, 1.0, 0.7, 1.15][mini(level, 4) - 1] as float) * rng.randf_range(0.8, 1.2)
+		_threat_in = lerpf(1.35, 0.5, p) / (1.0 + maxf(0.0, jumps - 7) * 0.12) * ([1.0, 1.0, 0.7, 1.15][mini(level, 4) - 1] as float) * rng.randf_range(0.8, 1.2)
 		var pace := rng.randf_range(50.0, 110.0)
 		var big := rng.randf_range(3.5, 8.0)
 		var far := first_seen(big, speed + pace * 0.5)
@@ -1024,13 +1120,13 @@ func _spawn(dt: float) -> void:
 		_cross(5 + rng.randi() % 4 if rng.randf() < 0.22 else 1)
 	_fuel_in -= dt
 	if _fuel_in <= 0.0:
-		_fuel_in = 34.0 if level == 3 else 24.0 if level == 6 else 16.0      # on Bronte it is in the swarms
+		_fuel_in = 34.0 if level == 3 else 24.0 if level == 6 else minf(38.0, 14.0 + 2.5 * jumps) if level == ENDLESS else 16.0      # on Bronte it is in the swarms
 		var a := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(40.0, 130.0)
 		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)
 	_repair_in -= dt
 	if _repair_in <= 0.0:
-		_repair_in = 24.0 if level == 3 else 14.0
+		_repair_in = 24.0 if level == 3 else minf(40.0, 14.0 + 2.5 * jumps)
 		if hull < 80.0:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
@@ -1048,7 +1144,7 @@ func _lay_swarm() -> void:
 	if way.dot(forward()) < 0.4:
 		_swarm_in = 60.0
 		return
-	_swarm_in = lerpf(1400.0, 900.0, progress()) * rng.randf_range(0.85, 1.15)
+	_swarm_in = lerpf(1400.0, 900.0, hardness()) * rng.randf_range(0.85, 1.15)
 	var wide := 90.0
 	var far := first_seen(15.0, speed) + wide
 	if gap() < far:
@@ -1063,7 +1159,7 @@ func _lay_swarm() -> void:
 			off = off.normalized() * 24.0       # room for the can
 		_add_rock(at + off, drift + _in_ball(3.0), big)
 	_add_pickup(at, FUEL)
-	if level == LAST:
+	if guarded():
 		_post_guards(at, way, 2 + mini(swarms - 1, 1), POST_R)
 
 # ---- dead stars ----
@@ -1075,7 +1171,7 @@ func _add_star() -> void:
 	if way.dot(forward()) < 0.4:
 		_star_in = 60.0
 		return
-	_star_in = lerpf(2000.0, 1400.0, progress()) * rng.randf_range(0.85, 1.15)
+	_star_in = lerpf(2000.0, 1400.0, hardness()) * rng.randf_range(0.85, 1.15)
 	var far := first_seen(27.0, speed)
 	if gap() < far + 300.0:
 		return
@@ -1090,9 +1186,9 @@ func _add_star() -> void:
 	stars.append(s)
 	var u := s.axis.cross(way).normalized()
 	var v := s.axis.cross(u)
-	if level == LAST:
+	if guarded():
 		_ring_star(s, way, right, up)
-	for i in 0 if level == LAST else 20:
+	for i in 0 if guarded() else 20:
 		var b := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(165.0, 270.0)
 		var off := (u * cos(b) + v * sin(b)) * out + s.axis * rng.randfn(0.0, 7.0)
@@ -1184,7 +1280,7 @@ func _pull(dt: float) -> void:
 ## One to three raiders fly past. Their line is set here, once: beside where the
 ## ship will be, from ahead, across the way or from behind. They never follow.
 func _raid() -> void:
-	_raid_in = lerpf(4.6, 2.5, progress()) * rng.randf_range(0.85, 1.15)
+	_raid_in = lerpf(4.6, 2.5, hardness()) * rng.randf_range(0.85, 1.15)
 	raids += 1
 	var kind := (raids - 1) % 3 if raids <= 3 else rng.randi() % 3
 	var b := basis()
@@ -1203,7 +1299,7 @@ func _raid() -> void:
 		vel = velocity() + forward() * 130.0
 		meet = pos + velocity() * soon + side * rng.randf_range(34.0, 46.0)
 	var bend := side.cross(vel.normalized()) * rng.randf_range(-9.0, 9.0)
-	var count := 1 if raids <= 3 else 1 + rng.randi() % (2 if progress() < 0.45 else 3)
+	var count := 1 if raids <= 3 else 1 + rng.randi() % (2 if hardness() < 0.45 else 3)
 	var beside := vel.normalized().cross(side).normalized()
 	for i in count:
 		var r := Raider.new()
@@ -1377,7 +1473,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3, 1.2, 1.5][mini(level, 7) - 1] as float) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, hardness()) * ([1.0, 0.8, 1.05, 0.85, 1.3, 1.2, 1.5, 1.15][mini(level, 8) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()
@@ -1419,7 +1515,7 @@ func _lay_machine() -> void:
 	if way.dot(forward()) < 0.4:
 		_machine_in = 60.0
 		return
-	_machine_in = lerpf(1500.0, 950.0, progress()) * rng.randf_range(0.85, 1.15)
+	_machine_in = lerpf(1500.0, 950.0, hardness()) * rng.randf_range(0.85, 1.15)
 	var far := first_seen(20.0, speed)
 	if gap() < far + 400.0:
 		return
@@ -1430,7 +1526,7 @@ func _lay_machine() -> void:
 	var hub := right * rng.randf_range(-30.0, 30.0) + up * rng.randf_range(-20.0, 20.0)
 	_build_machine(way, far, hub, right, up, kind)
 	# Later they come in pairs, one close behind the other.
-	if progress() > 0.4 and rng.randf() < 0.45:
+	if hardness() > 0.4 and rng.randf() < 0.45:
 		_build_machine(way, far + 260.0, right * rng.randf_range(-60.0, 60.0) + up * rng.randf_range(-40.0, 40.0), right, up, (kind + 1 + rng.randi() % 2) % 3)
 	if rng.randf() < 0.55:
 		var a := rng.randf_range(0.0, TAU)

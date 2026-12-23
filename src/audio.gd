@@ -83,6 +83,8 @@ func show_events(s: Sim) -> void:
 				play_at("enemy_shot", e.pos, 1.5, randf_range(0.92, 1.08))
 			"flyby":
 				play_at("flyby", s.pos + s.basis().x * signf(e.side) * 24.0, 1.4, randf_range(0.92, 1.08))
+			"jump":
+				play("swing", 1.0, 0.8)
 			"swing":
 				play("swing", 0.9 + 0.1 * e.close)
 			"raider_down":

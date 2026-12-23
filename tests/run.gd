@@ -11,6 +11,10 @@ func _initialize() -> void:
 		play_bot(float(args[1]), int(args[2]))
 		_done()
 		return
+	if args.size() == 3 and args[0] == "endless":
+		play_endless(float(args[1]), int(args[2]))
+		_done()
+		return
 	if args.size() == 3 and args[0] == "straight":
 		shooting_alone(int(args[1]), args[2] == "steel")
 		_done()
@@ -481,7 +485,7 @@ func test_arrival() -> bool:
 func test_doing_nothing_loses() -> bool:
 	var longest := 0.0
 	for i in 24:
-		var s := Sim.new(100 + i, 12500.0, 1 + i % 2)
+		var s := Sim.new(100 + i, 12500.0, [1, 2, Sim.ENDLESS][i % 3])
 		while not s.over():
 			s.step(1.0 / 60.0, Sim.Controls.new())
 			s.events.clear()
@@ -506,6 +510,49 @@ func play_bot(skill: float, level: int) -> void:
 	print("planet %d bot %.1f won %d of 10:%s" % [level, skill, won, line])
 	var want: Array = EXPECT[level][skill]
 	ok(won >= want[0] and won <= want[1], "planet %d bot %.1f won %d, expected %s" % [level, skill, won, want])
+
+## Miles each kind of player lasts in the endless flight: the middle one of five.
+## Everybody is lost in the end.
+const LASTS := {0.0: [250, 3000], 0.5: [900, 5000], 1.0: [2500, 12000]}
+
+func play_endless(skill: float, first: int) -> void:
+	var miles: Array[int] = []
+	var line := ""
+	for i in 5:
+		var s := Sim.new(400 + first + i, 12500.0, Sim.ENDLESS)
+		var b := Bot.new(skill, first + i)
+		while not s.over() and s.time < 1200.0:
+			s.step(1.0 / 60.0, b.play(s, 1.0 / 60.0))
+			s.events.clear()
+		ok(s.state == Sim.LOST, "endless ends some time")
+		miles.append(int(s.miles))
+		line += " %dmi/%ds/j%d/w%d%s/h%.0f/f%.0f/%s" % [s.miles, s.time, s.jumps, s.world, s.mix, s.hull, s.fuel, s.lost_to.replace(" ", "_")]
+	miles.sort()
+	print("planet 8 bot %.1f, from %d: %d miles;%s" % [skill, first, miles[2], line])
+	ok(miles[2] >= LASTS[skill][0] and miles[2] <= LASTS[skill][1], "endless bot %.1f: %d miles, expected %s" % [skill, miles[2], LASTS[skill]])
+
+func test_endless_jumps_from_planet_to_planet() -> bool:
+	var s := Sim.new(3, 12500.0, Sim.ENDLESS)
+	var seen := {}
+	ok(s.station == null, "it doesn't begin with the station")
+	for i in 14:
+		if i == 7:
+			ok(seen.size() == 7, "all seven planets come before one comes again (%s)" % [seen.keys()])
+		seen[s.world] = true
+		ok((s.station != null) == s.mix.has(2) and not (s.mix.has(5) and s.mix.has(6)), "its station, and a way through (%s)" % [s.mix])
+		s._lay_steel()
+		s.hull = 60.0
+		s.fuel = 10.0
+		s.state = Sim.DRIFTING if i == 3 else Sim.FLYING
+		s.pos = s.planet_pos.normalized() * (s.planet_pos.length() - s.planet_r - 320.0 - Sim.JUMP_AT + 1.0)
+		var had := s.miles
+		s.events.clear()
+		s._measure()
+		ok(s.jumps == i + 1 and has(s, "jump") and s.state == Sim.FLYING, "near the planet it jumps")
+		ok(s.hull == 60.0 and absf(s.fuel - 10.0 - 25.0 * maxf(0.3, 1.0 - 0.09 * (i + 1))) < 0.01, "the hull stays as it was, and there is some fuel")
+		ok(s.miles > had + 600.0 and s.pos == Vector3.ZERO and s.gap() > 8000.0, "the miles count on, the next planet is far")
+		ok(s.rocks.all(func(r): return r.pos.length() > 100.0 and r.kind != Sim.STEEL) and s.stars.is_empty(), "nothing is in the way at once")
+	return true
 
 func test_big_rocks_split_on_bronte() -> bool:
 	for level in [1, 3]:

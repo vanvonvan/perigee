@@ -411,7 +411,7 @@ func begin(s: Sim) -> void:
 		p.transform = Transform3D.IDENTITY
 	_planet.position = s.planet_pos
 	_planet.scale = Vector3.ONE * s.planet_r
-	_wear(Worlds.of(s.level))
+	_wear(Worlds.of(s.world))
 	arriving = -1.0
 	veil = 0.0
 	_planet.rotation = Vector3.ZERO
@@ -443,6 +443,10 @@ func show_events(s: Sim) -> void:
 				shake = maxf(shake, 0.10)
 			"chip":
 				_blast(e.pos, 0.9, Vector3.ZERO, HEAT)
+			"jump":
+				begin(s)
+				flash = 1.3
+				shake = 1.0
 			"swing":
 				flash = maxf(flash, 0.35 + 0.3 * e.close)
 				shake = maxf(shake, 0.6)

@@ -56,6 +56,9 @@ func show_events() -> void:
 				if e.points > 0:
 					_mark = 1.0
 					_pop(e.pos, "+%d" % e.points, PALE, 20 if e.r < 10.0 else 30)
+			"jump":
+				_pops.clear()
+				_say("%s   +%d" % [Worlds.title(sim.world), e.points], CYAN, 2.6)
 			"swing":
 				_say("SWING! +%d" % e.points, CYAN, 1.6)
 			"raider_down":
@@ -228,7 +231,8 @@ func _draw_goal() -> void:
 		if (door - sim.pos).angle_to(sim.planet_pos - sim.pos) < 0.12:
 			return
 	var to := sim.planet_pos
-	var miles := int(sim.gap() / Sim.UNITS_PER_MILE)
+	var endless := sim.level == Sim.ENDLESS
+	var miles := int((sim.gap() - (Sim.JUMP_AT if endless else 0.0)) / Sim.UNITS_PER_MILE)
 	var local := camera.global_transform.affine_inverse() * to
 	var mid := size * 0.5
 	var at := Vector2.ZERO
@@ -242,7 +246,7 @@ func _draw_goal() -> void:
 		var tint := Color(VIOLET, 1.0 - near * 0.6)
 		var q := PackedVector2Array([at + Vector2(0, -r), at + Vector2(r, 0), at + Vector2(0, r), at + Vector2(-r, 0), at + Vector2(0, -r)])
 		draw_polyline(q, tint, 2.0, true)
-		_text(at + Vector2(0, r + 26), "%d MI" % miles, 20, tint, 0)
+		_text(at + Vector2(0, r + 26), ("JUMP  %d MI" if endless else "%d MI") % miles, 20, tint, 0)
 	else:
 		var dir := Vector2(local.x, -local.y)
 		if dir.length() < 0.001:
@@ -364,6 +368,8 @@ func _draw_score() -> void:
 	_text(Vector2(right, 100), "x%d" % m, 28, tint, 1)
 	draw_rect(Rect2(right - 160, 84, 104, 7), Color(tint, 0.15))
 	draw_rect(Rect2(right - 160, 84, 104 * part, 7), tint)
+	if sim.level == Sim.ENDLESS:
+		_text(Vector2(right, 134), "%s MILES" % _commas(int(sim.miles)), 24, PALE, 1)
 
 func _draw_words() -> void:
 	var mid := size.x * 0.5
@@ -392,8 +398,8 @@ func _draw_title() -> void:
 		var on := k == flight
 		draw_rect(box, Color(0.02, 0.05, 0.11, 0.9 if on else 0.75))
 		draw_rect(box, Color(CYAN if on else PALE, 1.0 if on else 0.25), false, 2.0)
-		_text(box.position + Vector2(box.size.x * 0.5, 32), "%d  %s" % [k, Worlds.of(k).name], 24, PALE if on else Color(PALE, 0.75), 0)
-		_text(box.position + Vector2(box.size.x * 0.5, 58), "BEST  %s" % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.7), 0, _plain)
+		_text(box.position + Vector2(box.size.x * 0.5, 32), "%d  %s" % [k, Worlds.title(k)], 24, PALE if on else Color(PALE, 0.75), 0)
+		_text(box.position + Vector2(box.size.x * 0.5, 58), ("BEST  %s MILES" if k == Sim.ENDLESS else "BEST  %s") % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.7), 0, _plain)
 	draw_rect(Rect2(0, size.y - 104, size.x, 104), Color(0.01, 0.02, 0.05, 0.6))
 	var cells := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON", "boost"], ["SPACE", "slow down"], ["ESC", "pause"]]
 	for i in cells.size():
@@ -438,19 +444,22 @@ func _draw_end() -> void:
 		var on := smoothstep(2.6, 3.4, end_age) * (1.0 - smoothstep(5.0, 5.5, end_age))
 		if on > 0.0:
 			_text(Vector2(mid.x, size.y * 0.70), "WELCOME TO", 26, Color(PALE, on * 0.9), 0)
-			_text(Vector2(mid.x, size.y * 0.70 + 92), Worlds.of(sim.level).name, 104, Color(1, 1, 1, on), 0)
+			_text(Vector2(mid.x, size.y * 0.70 + 92), Worlds.title(sim.level), 104, Color(1, 1, 1, on), 0)
 	if end_age < end_wait():
 		return
 	var a := clampf((end_age - end_wait()) * 2.0, 0.0, 1.0)
 	_shade((0.25 if won else 0.5) * a)
 	if won:
 		mid.x = size.x * 0.80      # beside the ship, not over it
-	_text(Vector2(mid.x, mid.y - 130), Worlds.of(sim.level).name if won else sim.lost_to, 84, Color(GREEN if won else RED, a), 0)
-	if not won:
+	_text(Vector2(mid.x, mid.y - 130), Worlds.title(sim.level) if won else sim.lost_to, 84, Color(GREEN if won else RED, a), 0)
+	var endless := sim.level == Sim.ENDLESS
+	if endless:
+		_text(Vector2(mid.x, mid.y - 84), "%d %s left behind      %s points" % [sim.jumps, "planet" if sim.jumps == 1 else "planets", _commas(int(sim.score))], 28, Color(PALE, a), 0, _plain)
+	elif not won:
 		_text(Vector2(mid.x, mid.y - 84), "%d miles short of the planet" % int(sim.gap() / Sim.UNITS_PER_MILE), 28, Color(PALE, a), 0, _plain)
 	else:
 		_text(Vector2(mid.x, mid.y - 84), "reached in %d seconds" % int(sim.time), 28, Color(PALE, a), 0, _plain)
-	_text(Vector2(mid.x, mid.y + 6), _commas(int(sim.score)), 72, Color(PALE, a), 0)
-	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else "BEST  %s" % _commas(best[shown_flight]), 22, Color(GOLD if new_best else PALE, a), 0)
+	_text(Vector2(mid.x, mid.y + 6), "%s MILES" % _commas(int(sim.miles)) if endless else _commas(int(sim.score)), 72, Color(PALE, a), 0)
+	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else ("BEST  %s MILES" if endless else "BEST  %s") % _commas(best[shown_flight]), 22, Color(GOLD if new_best else PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)
-	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN" if flight == shown_flight else "CLICK FOR THE NEXT PLANET", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)
+	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN" if flight == shown_flight else "CLICK FOR THE ENDLESS FLIGHT" if flight == Sim.ENDLESS else "CLICK FOR THE NEXT PLANET", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)

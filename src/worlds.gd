@@ -25,6 +25,10 @@ class World:
 	var turn := 0.0          # which part of it the arrival flies over
 	var tip := 0.0
 
+## What a flight is called.
+static func title(level: int) -> String:
+	return "ENDLESS" if level == Sim.ENDLESS else _look(level).name
+
 static func of(level: int) -> World:
 	var w := _look(level)
 	if w.kind == OCEAN:
