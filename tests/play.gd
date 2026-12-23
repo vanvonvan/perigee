@@ -47,6 +47,67 @@ func _initialize() -> void:
 	print("Results: %d passed, %d failed" % [passed, failed])
 	quit(1 if failed > 0 else 0)
 
+## Everything in the menus, from the pause: all of it must be saved.
+func menus(save: String) -> void:
+	ok(game.menu.page == "paused", "the pause has a menu")
+	await click(game.menu.box(2).get_center())
+	ok(game.menu.page == "settings" and game.screen == "paused", "settings open from it")
+	await click(Vector2(game.menu.slot(0, 0).position.x + 96.0, game.menu.box(0).get_center().y))
+	ok(game.menu.set_.sound == 3, "a click on the bar sets the sound (%d)" % game.menu.set_.sound)
+	await key(KEY_DOWN)
+	await key(KEY_LEFT)
+	ok(game.menu.set_.music == 6, "the arrows set the music")
+	ok(AudioServer.get_bus_volume_linear(1) < 0.2 and AudioServer.get_bus_volume_linear(3) < 0.8, "and both are heard")
+	await click(game.menu.box(2).get_center())
+	ok(game.menu.set_.invert, "up and down swap")
+	await click(game.menu.box(3).get_center())
+	ok(game.view.gentle == 0.5, "less shaking")
+	await click(game.menu.box(5).get_center())
+	ok(game.menu.page == "keys", "the keys have a page")
+	await click(game.menu.slot(0, 1).get_center())
+	ok(game.menu.waiting, "a click on a place waits for a key")
+	await key(KEY_K)
+	ok(game.keys.of.shoot[1] == KEY_K and not game.menu.waiting, "K shoots now")
+	await click(game.menu.slot(1, 0).get_center())
+	await click(game.menu.slot(1, 0).get_center())
+	ok(game.keys.of.boost[0] == -MOUSE_BUTTON_LEFT and game.keys.of.shoot[0] == -MOUSE_BUTTON_RIGHT, "a button that is taken swaps places")
+	await click(game.menu.slot(2, 0).get_center())
+	await key(KEY_ESCAPE)
+	ok(game.menu.page == "keys" and game.keys.of.slow[0] == KEY_SPACE, "escape only stops the waiting")
+	var c := ConfigFile.new()
+	ok(c.load(save) == OK and c.get_value("keys", "shoot") == [-MOUSE_BUTTON_RIGHT, KEY_K] and c.get_value("sound", "sound") == 3, "all of it is saved")
+	var again := Keys.new()
+	again.load(c)
+	ok(again.of == game.keys.of, "and read again")
+	await click(game.menu.box(Keys.ACTIONS.size()).get_center())
+	ok(game.keys.of == Keys.DEFAULTS, "the first keys come back")
+	for p in ["paused", "settings", "keys"]:
+		game.menu.open(p)
+		for i in game.menu.rows().size():
+			ok(Rect2(Vector2.ZERO, game.menu.size).encloses(game.menu.box(i)), "%s row %d is on the screen" % [p, i])
+	game.menu.from = "paused"
+	game.menu.open("keys")
+	await key(KEY_ESCAPE)
+	ok(game.menu.page == "settings", "escape goes back to the settings")
+	await click(game.menu.box(2).get_center())
+	game.menu.set_.sound = 8
+	game.menu.set_.shake = 2
+	game._settings_changed()
+	game.menu.from = "paused"
+	await key(KEY_ESCAPE)
+	ok(game.menu.page == "paused" and game.screen == "paused", "and to the pause")
+
+func click(at: Vector2) -> void:
+	await mouse(at)
+	for down in [true, false]:
+		var e := InputEventMouseButton.new()
+		e.button_index = MOUSE_BUTTON_LEFT
+		e.pressed = down
+		e.position = root.get_final_transform() * at
+		e.global_position = e.position
+		Input.parse_input_event(e)
+		await wait(2)
+
 func play() -> void:
 	var save := "user://test_%d.cfg" % OS.get_process_id()
 	game = load("res://main.tscn").instantiate()
@@ -122,6 +183,7 @@ func play() -> void:
 	var t: float = game.sim.time
 	await wait(10)
 	ok(game.sim.time == t, "nothing moves while paused")
+	await menus(save)
 	await key(KEY_ESCAPE)
 	ok(game.screen == "play", "escape flies on")
 	await key(KEY_M)
@@ -133,6 +195,8 @@ func play() -> void:
 	await wait(30)
 	ok(game.screen == "end" and game.sim.state == Sim.ARRIVED, "reaching the planet ends the flight")
 	ok(game.best[1] > 0, "the best score is kept")
+	ok(game.reached.has(1) and not game.hud.all_reached, "the planet is marked as reached")
+	ok(game.trail.size() > 2 and game.trail[-1].at.distance_to(game.sim.planet_pos) < 5600.0, "the way flown is remembered to the end")
 	var c := ConfigFile.new()
 	ok(c.load(save) == OK and c.get_value("score", "best_1") == game.best[1], "and saved")
 	# The arrival: a dive, a cut to a glide over the ground, then the results.

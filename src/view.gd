@@ -11,6 +11,7 @@ const DUST := 1100
 var camera := Camera3D.new()
 var ship := Node3D.new()
 var shake := 0.0
+var gentle := 1.0            # the setting: how much of the shaking is shown
 var jolt := 0.0
 var title := false
 var zoom := 1.0              # below 1 brings the camera closer, for pictures
@@ -395,7 +396,7 @@ func _show_arrival(s: Sim, real: float) -> void:
 	camera.fov = 58.0
 	var ease_ := 1.0 - exp(-t / 4.0)
 	var off := Vector3(5.0, 1.6, 9.0).lerp(Vector3(9.0, 5.0, 21.0), ease_)
-	var wob := Vector3(sin(_clock * 41.0), sin(_clock * 53.0 + 1.0), 0) * shake * shake * 0.6
+	var wob := Vector3(sin(_clock * 41.0), sin(_clock * 53.0 + 1.0), 0) * shake * shake * gentle * 0.6
 	camera.position = at + level * (off + wob)
 	camera.basis = level * Basis.from_euler(Vector3(-0.17, 0.26, 0.0))
 
@@ -840,7 +841,7 @@ func _show_camera(s: Sim, dt: float, real: float) -> void:
 	camera.fov = 66.0 + 20.0 * rush + 16.0 * s.near_star * s.near_star
 	var b := _cam_basis * Basis(Vector3.BACK, _bank * 0.22)
 	shake = maxf(0.0, shake - real * 1.9)
-	var k := shake * shake
+	var k := shake * shake * gentle
 	var t := _clock * 38.0
 	var wob := Vector3(sin(t * 1.1) + sin(t * 2.3), sin(t * 1.7 + 1.0) + sin(t * 2.9), sin(t * 1.3 + 2.0)) * k
 	b = b * Basis.from_euler(Vector3(wob.x * 0.013, wob.y * 0.013, wob.z * 0.022))

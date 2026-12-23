@@ -20,8 +20,13 @@ var hurt_side := 0.0
 var end_age := 0.0
 var best := {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0}
 var flight := 1
+var reached := {}            # the planets the player has been to
 var muted := false
-var invert := false
+var keys := Keys.new()
+var menu := Menu.new()
+var trail: Array[Dictionary] = []    # the way flown, for the map at the end: at, speed, mark
+var _trail_in := 0.0
+var _trail_from := Vector3.ZERO
 var lesson := 0
 var lesson_age := 0.0
 var steel_told := 0.0        # seconds the warning about steel has been shown
@@ -53,6 +58,11 @@ func _ready() -> void:
 	post.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(post)
 	layer.add_child(hud)
+	layer.add_child(menu)
+	menu.keys = keys
+	menu.chosen.connect(_chosen)
+	menu.changed.connect(_settings_changed)
+	hud.keys = keys
 	hud.camera = view.camera
 	get_window().min_size = Vector2i(800, 500)
 	_load()
@@ -71,6 +81,9 @@ func _ready() -> void:
 		view.orbit = deg_to_rad(float(_args.get("orbit", "0")))
 		view.zoom = float(_args.get("zoom", "1"))
 		_stage(str(_args.get("stage", "")))
+		if _args.has("menu"):
+			screen = "paused" if not _args.has("title") else "title"
+			menu.open(str(_args.menu))
 		if _args.has("planet"):
 			view._wear(Worlds.of(int(_args.planet)))
 			view.world.turn = float(_args.get("turn", str(view.world.turn)))
@@ -307,8 +320,18 @@ func _load() -> void:
 	for k: int in best:
 		best[k] = int(c.get_value("score", "best_%d" % k, 0))
 	flight = int(c.get_value("play", "flight", 1))
+	for k: int in best:          # older saves only knew the scores
+		if bool(c.get_value("score", "reached_%d" % k, k < flight and best[k] > 0)):
+			reached[k] = true
+	flight = clampi(flight, 1, best.size())
 	muted = bool(c.get_value("sound", "muted", false))
-	invert = bool(c.get_value("controls", "invert", false))
+	menu.set_.sound = clampi(int(c.get_value("sound", "sound", 8)), 0, 10)
+	menu.set_.music = clampi(int(c.get_value("sound", "music", 7)), 0, 10)
+	menu.set_.invert = bool(c.get_value("controls", "invert", false))
+	menu.set_.shake = clampi(int(c.get_value("play", "shake", 2)), 0, 2)
+	menu.set_.full = bool(c.get_value("play", "full", false))
+	keys.load(c)
+	_apply()
 	lesson = 99 if bool(c.get_value("play", "knows_how", false)) else 0
 	AudioServer.set_bus_mute(0, muted)
 
@@ -318,14 +341,40 @@ func _save() -> void:
 	var c := ConfigFile.new()
 	for k: int in best:
 		c.set_value("score", "best_%d" % k, best[k])
+		c.set_value("score", "reached_%d" % k, reached.has(k))
 	c.set_value("play", "flight", flight)
 	c.set_value("sound", "muted", muted)
-	c.set_value("controls", "invert", invert)
-	c.set_value("play", "knows_how", lesson >= 4)
+	c.set_value("sound", "sound", menu.set_.sound)
+	c.set_value("sound", "music", menu.set_.music)
+	c.set_value("controls", "invert", menu.set_.invert)
+	c.set_value("play", "shake", menu.set_.shake)
+	c.set_value("play", "full", menu.set_.full)
+	keys.save(c)
+	c.set_value("play", "knows_how", lesson >= 5)
 	c.save(save_path)
+
+func _apply() -> void:
+	audio.mix(menu.set_.sound / 10.0, menu.set_.music / 10.0)
+	view.gentle = menu.set_.shake * 0.5
+	if not _testing() and DisplayServer.get_name() != "headless":
+		var full: bool = get_window().mode in [Window.MODE_FULLSCREEN, Window.MODE_EXCLUSIVE_FULLSCREEN]
+		if full != menu.set_.full:
+			get_window().mode = Window.MODE_FULLSCREEN if menu.set_.full else Window.MODE_WINDOWED
+
+func _settings_changed() -> void:
+	_apply()
+	_save()
+
+func _chosen(what: String) -> void:
+	match what:
+		"go_on": _pause(false)
+		"again": _start()
+		"title": _to_title()
+		"quit": get_tree().quit()
 
 func _to_title() -> void:
 	screen = "title"
+	menu.open("")
 	sim = Sim.new(randi(), 12500.0, flight)
 	_fit_pixels()
 	bot = Bot.new(0.9)
@@ -344,6 +393,7 @@ func _start(by_bot := false) -> void:
 	_fit_pixels()
 	bot = Bot.new(float(_args.get("bot", "0.8"))) if by_bot else null
 	screen = "play"
+	menu.open("")
 	cursor = get_viewport().get_visible_rect().size * 0.5
 	_fire_held = true
 	steered = 0.0
@@ -355,6 +405,9 @@ func _start(by_bot := false) -> void:
 
 func _begin() -> void:
 	end_age = 0.0
+	trail.clear()
+	_trail_in = 0.0
+	_trail_from = Vector3.ZERO
 	hurt = 0.0
 	freeze = 0.0
 	view.begin(sim)
@@ -365,9 +418,11 @@ func _begin() -> void:
 func _pause(on: bool) -> void:
 	if on and screen == "play" and not sim.over():
 		screen = "paused"
+		menu.open("paused")
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif not on and screen == "paused":
 		screen = "play"
+		menu.open("")
 		_fire_held = true
 		get_viewport().warp_mouse(cursor)
 		Input.mouse_mode = Input.MOUSE_MODE_CONFINED_HIDDEN
@@ -377,6 +432,11 @@ func _notification(what: int) -> void:
 		_pause(true)
 
 func _input(e: InputEvent) -> void:
+	hud.pad = hud.pad and not (e is InputEventMouse or e is InputEventKey) or e is InputEventJoypadButton
+	if menu.page != "":
+		if not _testing():
+			menu.take(e)
+		return
 	if e is InputEventMouseMotion:
 		if screen == "title":
 			for k: int in best:
@@ -393,12 +453,29 @@ func _input(e: InputEvent) -> void:
 	var go := false
 	if e is InputEventMouseButton:
 		go = (e as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT
+		if go and screen == "title":
+			for i in 2:
+				if hud.corner_box(i).has_point((e as InputEventMouseButton).position):
+					if i == 0:
+						menu.open("settings")
+					else:
+						get_tree().quit()
+					return
 	elif e is InputEventJoypadButton:
 		var b := (e as InputEventJoypadButton).button_index
 		go = b == JOY_BUTTON_A
 		if b == JOY_BUTTON_START:
-			_pause(screen == "play")
+			if screen == "end":
+				_to_title()
+			else:
+				_pause(screen == "play")
 			return
+		if screen == "title":
+			var by: int = {JOY_BUTTON_DPAD_LEFT: -1, JOY_BUTTON_DPAD_RIGHT: 1, JOY_BUTTON_DPAD_UP: -4, JOY_BUTTON_DPAD_DOWN: 4}.get(b, 0)
+			if by != 0:
+				_pick(clampi(flight + by, 1, best.size()))
+			if b == JOY_BUTTON_Y:
+				menu.open("settings")
 	elif e is InputEventKey:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
@@ -407,10 +484,13 @@ func _input(e: InputEvent) -> void:
 				if screen == "title":
 					_pick((e as InputEventKey).physical_keycode - KEY_0)
 				return
-			KEY_LEFT, KEY_RIGHT:
+			KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN:
 				if screen == "title":
-					_pick(clampi(flight + (1 if (e as InputEventKey).physical_keycode == KEY_RIGHT else -1), 1, best.size()))
-				return
+					_pick(clampi(flight + {KEY_LEFT: -1, KEY_RIGHT: 1, KEY_UP: -4, KEY_DOWN: 4}[(e as InputEventKey).physical_keycode], 1, best.size()))
+			KEY_S:
+				if screen == "title":
+					menu.open("settings")
+					return
 			KEY_ESCAPE:
 				if screen == "end":
 					_to_title()
@@ -418,33 +498,33 @@ func _input(e: InputEvent) -> void:
 					_pause(screen == "play")
 				return
 			KEY_R:
-				if screen == "paused" or screen == "end":
+				if screen == "end":
 					_start()
-				return
+					return
 			KEY_Q:
 				if screen != "play":
 					get_tree().quit()
+					return
+	if not go or screen == "play":
+		match keys.action_of(e):
+			"pause":
+				if screen == "play":
+					_pause(true)
 				return
-			KEY_M:
+			"sound":
 				muted = not muted
 				AudioServer.set_bus_mute(0, muted)
 				_save()
 				return
-			KEY_I:
-				invert = not invert
-				_save()
-				return
-			KEY_F, KEY_F11:
-				var w := get_window()
-				w.mode = Window.MODE_WINDOWED if w.mode == Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+			"full":
+				menu.set_.full = not menu.set_.full
+				_settings_changed()
 				return
 	if go:
 		if screen == "title" or (screen == "end" and end_age > hud.end_wait() + 0.3):
 			_start()
 		elif screen == "end" and sim.state == Sim.ARRIVED and end_age > 2.8 and end_age < hud.end_wait():
 			end_age = hud.end_wait()       # enough of the view: on to the results
-		elif screen == "paused":
-			_pause(false)
 
 func _controls(dt: float) -> Sim.Controls:
 	var c := Sim.Controls.new()
@@ -452,8 +532,8 @@ func _controls(dt: float) -> Sim.Controls:
 	var mid := all * 0.5
 	var reach := all.y * STEER_R
 	var key := Vector2(
-		float(_down(KEY_D) or _down(KEY_RIGHT)) - float(_down(KEY_A) or _down(KEY_LEFT)),
-		float(_down(KEY_S) or _down(KEY_DOWN)) - float(_down(KEY_W) or _down(KEY_UP))).limit_length(1.0)
+		float(keys.down("right")) - float(keys.down("left")),
+		float(keys.down("down")) - float(keys.down("up"))).limit_length(1.0)
 	var pad := Vector2(Input.get_joy_axis(0, JOY_AXIS_LEFT_X), Input.get_joy_axis(0, JOY_AXIS_LEFT_Y))
 	if pad.length() > 0.18:
 		key = pad.limit_length(1.0)
@@ -468,18 +548,15 @@ func _controls(dt: float) -> Sim.Controls:
 		d = d / far * pow(clampf((far - 0.04) / 0.96, 0.0, 1.0), 1.25)
 	else:
 		d = Vector2.ZERO
-	c.stick = Vector2(d.x, d.y if invert else -d.y)
+	c.stick = Vector2(d.x, d.y if menu.set_.invert else -d.y)
 	c.aim = view.aim_at(cursor)
-	var trigger := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or _down(KEY_J) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.4 or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
+	var trigger := keys.down("shoot") or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.4 or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
 	if not trigger:
 		_fire_held = false
 	c.fire = trigger and not _fire_held
-	c.boost = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or _down(KEY_SHIFT) or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.4
-	c.brake = _down(KEY_SPACE) or _down(KEY_CTRL) or Input.is_joy_button_pressed(0, JOY_BUTTON_B)
+	c.boost = keys.down("boost") or Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.4
+	c.brake = keys.down("slow") or Input.is_joy_button_pressed(0, JOY_BUTTON_B)
 	return c
-
-func _down(k: Key) -> bool:
-	return Input.is_physical_key_pressed(k)
 
 func _process(real: float) -> void:
 	var dt := minf(real, 0.05)
@@ -493,8 +570,11 @@ func _process(real: float) -> void:
 	hud.best = best
 	hud.flight = flight
 	hud.muted = muted
-	hud.invert = invert
+	hud.reached = reached
+	hud.trail = trail
 	hud.step(real)
+	if screen == "paused" and _testing():      # pictures of the menus: time stands still there
+		end_age += real
 	_capture(real)
 
 func _advance(dt: float, real: float) -> void:
@@ -518,6 +598,7 @@ func _advance(dt: float, real: float) -> void:
 	var parts := maxi(1, ceili(g / 0.017))
 	for i in parts:
 		sim.step(g / parts, c)
+	_remember(g)
 	for e in sim.events:
 		match e.t:
 			"boom":
@@ -553,7 +634,7 @@ func _advance(dt: float, real: float) -> void:
 	var m := post.material as ShaderMaterial
 	m.set_shader_parameter("hurt", hurt * hurt)
 	m.set_shader_parameter("hurt_side", hurt_side)
-	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09)
+	m.set_shader_parameter("split", 0.010 + rush * 0.035 + hurt * 0.09 * view.gentle)
 	m.set_shader_parameter("veil", view.veil)
 	m.set_shader_parameter("glare", view.glare)
 	m.set_shader_parameter("sun_at", view.sun_at)
@@ -561,14 +642,43 @@ func _advance(dt: float, real: float) -> void:
 	var all := get_viewport().get_visible_rect().size
 	m.set_shader_parameter("wide", all.x / all.y)
 	m.set_shader_parameter("veil_color", view.world.air.lerp(Color.WHITE, 0.35))
-	m.set_shader_parameter("flash", view.flash * view.flash)
+	m.set_shader_parameter("flash", view.flash * view.flash * maxf(0.2, view.gentle))
 	m.set_shader_parameter("dim", 0.0 if sim.state == Sim.ARRIVED else 1.0 if sim.state == Sim.DRIFTING else clampf(1.0 - sim.fuel / 18.0, 0.0, 0.7))
+
+## The way flown, a few points a second, with what happened on it.
+func _remember(dt: float) -> void:
+	if screen != "play":
+		return
+	var mark := ""
+	for e in sim.events:
+		match e.t:
+			"jump":
+				_trail_from = trail[-1].at if trail else Vector3.ZERO
+				mark = "jump"
+			"hit": mark = "hit"
+			"swing": mark = "swing"
+			"raider_down", "fuel_boom": mark = "boom" if mark == "" else mark
+	_trail_in -= dt
+	if _trail_in <= 0.0 or mark != "" or sim.over():
+		_trail_in = 0.25
+		trail.append({at = _trail_from + sim.pos, speed = sim.speed, mark = mark})
+		if trail.size() > 2400:      # a very long flight: every other plain point
+			var kept: Array[Dictionary] = []
+			for i in trail.size():
+				if i % 2 == 0 or trail[i].mark != "":
+					kept.append(trail[i])
+			trail = kept
 
 func _finish() -> void:
 	screen = "end"
-	var reached := int(sim.miles if sim.level == Sim.ENDLESS else sim.score)
-	hud.new_best = reached > best[flight]
-	best[flight] = maxi(best[flight], reached)
+	var got := int(sim.miles if sim.level == Sim.ENDLESS else sim.score)
+	hud.new_best = got > best[flight]
+	best[flight] = maxi(best[flight], got)
+	hud.all_reached = false
+	if sim.state == Sim.ARRIVED:
+		var had := reached.size()
+		reached[flight] = true
+		hud.all_reached = had < Sim.LAST and reached.size() == Sim.LAST
 	if sim.state == Sim.ARRIVED and best.has(flight + 1):
 		flight += 1       # the next click flies on
 	_save()
@@ -579,6 +689,10 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 	hud.prompt = ""
 	if bot:
 		return
+	if lesson < 4 and sim.time < 30.0:      # nothing is thrown at a beginner yet
+		sim._threat_in = maxf(sim._threat_in, 1.0)
+		sim._cross_in = maxf(sim._cross_in, 1.0)
+		sim._steel_in = maxf(sim._steel_in, 300.0)
 	if sim.inside and sim.doors_opened == 0:
 		for d in sim.station.gates:
 			var far := d.s - sim.station.along(sim.pos)
@@ -614,12 +728,12 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 				return
 	match lesson:
 		0:
-			hud.prompt = "MOVE THE MOUSE TO STEER"
+			hud.prompt = "PUSH THE LEFT STICK TO STEER" if hud.pad else "MOVE THE MOUSE TO STEER"
 			steered += c.stick.length() * dt
 			if steered > 0.9:
 				_learned()
 		1:
-			hud.prompt = "HOLD THE LEFT BUTTON TO SHOOT"
+			hud.prompt = "HOLD %s TO SHOOT" % keys.say("shoot", hud.pad)
 			if sim.kills > 0:
 				_learned()
 		2:
@@ -628,13 +742,19 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 				_learned()
 		3:
 			hud.prompt = "FLY INTO GOLD CANS FOR FUEL" if lesson_age > 0.6 else ""
-			if sim.fuel > 99.0 or lesson_age > 14.0 or hud._banner == "FUEL":
+			if hud._banner == "FUEL" or lesson_age > 16.0:
+				_learned()
+		4:
+			hud.prompt = "HOLD %s TO FLY FASTER. IT BURNS MORE FUEL" % keys.say("boost", hud.pad)
+			if sim.speed > Sim.CRUISE + 90.0 or lesson_age > 9.0:
 				_learned()
 
 func _learned() -> void:
 	lesson += 1
 	lesson_age = 0.0
-	if lesson >= 4:
+	if lesson == 3:              # one right ahead to try it on
+		sim._add_pickup(sim._ahead(520.0, 12.0, 6.0), Sim.FUEL)
+	if lesson == 5:
 		_save()
 
 func _capture(real: float) -> void:

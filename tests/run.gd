@@ -474,6 +474,44 @@ func test_score_only_for_getting_closer() -> bool:
 	ok(s.score == 0.0, "flying away earns nothing")
 	return true
 
+## No choice of keys may leave the player without one, nor may a broken file.
+func test_keys() -> bool:
+	var k := Keys.new()
+	var r := RandomNumberGenerator.new()
+	r.seed = 7
+	var some := [KEY_A, KEY_W, KEY_K, KEY_SPACE, KEY_P, KEY_M, -1, -2, -3, KEY_ESCAPE, -4, 0, KEY_J]
+	for i in 600:
+		k.bind(Keys.ACTIONS[r.randi() % 10], r.randi() % 2, some[r.randi() % some.size()])
+		var seen := {}
+		for a in Keys.ACTIONS:
+			if k.of[a][0] == 0:
+				ok(false, "%s has no key" % a)
+			for code in k.of[a]:
+				if code != 0 and seen.has(code):
+					ok(false, "one key does two things")
+				seen[code] = true
+	ok(k.bind("shoot", 0, KEY_ESCAPE) != "" and k.bind("shoot", 0, -MOUSE_BUTTON_WHEEL_UP) != "", "escape and the wheel stay free")
+	for bad: Variant in ["x", [1], [KEY_ESCAPE, 0], [KEY_W, 0], [0, 0], ["a", "b"], null]:
+		var c := ConfigFile.new()
+		if bad != null:
+			c.set_value("keys", "shoot", bad)
+		k.load(c)
+		ok(k.of == Keys.DEFAULTS, "a file with %s gives the first keys" % [bad])
+	ok(k.say("shoot") == "LEFT BUTTON" and k.say("shoot", true) == "RIGHT TRIGGER" and Keys.name_of(KEY_SPACE) == "SPACE", "they have names")
+	return true
+
+## The music's two layers must have the same length, or they drift apart; and it
+## drives harder when there is trouble.
+func test_music() -> bool:
+	var calm: AudioStreamWAV = load("res://assets/sounds/music_calm.wav")
+	var hard: AudioStreamWAV = load("res://assets/sounds/music_drive.wav")
+	ok(absf(calm.get_length() - 40.0) < 0.01 and absf(calm.get_length() - hard.get_length()) < 0.001, "both layers last 40 s")
+	var s := empty()
+	var quiet := Audio.danger(s)
+	s._post_guards(Vector3(0, 0, -500), Vector3.FORWARD, 1, 100.0)
+	ok(Audio.danger(s) > quiet + 0.2 and Audio.danger(s) <= 1.0, "raiders make it drive")
+	return true
+
 func test_arrival() -> bool:
 	var s := empty()
 	s.pos = s.planet_pos + Vector3(0, 0, s.planet_r + 340.0)

@@ -19,7 +19,10 @@ var flight := 1              # chosen for the next click
 var shown_flight := 1        # the one on screen
 var new_best := false
 var muted := false
-var invert := false
+var keys: Keys
+var reached := {}
+var all_reached := false     # with this flight, for the first time
+var trail: Array[Dictionary] = []
 var prompt := ""
 var pad := false
 
@@ -137,8 +140,6 @@ func _draw() -> void:
 		_draw_sight()
 	elif screen == "title":
 		_draw_title()
-	elif screen == "paused":
-		_draw_paused()
 	elif screen == "end":
 		_draw_end()
 
@@ -398,39 +399,37 @@ func _draw_title() -> void:
 		var on := k == flight
 		draw_rect(box, Color(0.02, 0.05, 0.11, 0.9 if on else 0.75))
 		draw_rect(box, Color(CYAN if on else PALE, 1.0 if on else 0.25), false, 2.0)
+		# A little planet for each one reached.
+		if k != Sim.ENDLESS:
+			var o := box.position + Vector2(24, 25)
+			if reached.has(k):
+				draw_circle(o, 9.0, Worlds.tint(k), true, -1.0, true)
+			draw_arc(o, 9.0, 0, TAU, 24, Worlds.tint(k) if reached.has(k) else Color(PALE, 0.35), 1.5, true)
 		_text(box.position + Vector2(box.size.x * 0.5, 32), "%d  %s" % [k, Worlds.title(k)], 24, PALE if on else Color(PALE, 0.75), 0)
 		_text(box.position + Vector2(box.size.x * 0.5, 58), ("BEST  %s MILES" if k == Sim.ENDLESS else "BEST  %s") % _commas(best[k]) if best[k] > 0 else "NOT FLOWN YET", 17, Color(CYAN, 0.9 if on else 0.7), 0, _plain)
-	draw_rect(Rect2(0, size.y - 104, size.x, 104), Color(0.01, 0.02, 0.05, 0.6))
-	var cells := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON", "boost"], ["SPACE", "slow down"], ["ESC", "pause"]]
+	for i in 2:
+		var c := corner_box(i)
+		draw_rect(c, Color(0.02, 0.05, 0.11, 0.75))
+		draw_rect(c, Color(PALE, 0.25), false, 2.0)
+		_text(c.get_center() + Vector2(0, 7), ["SETTINGS", "QUIT"][i], 20, PALE, 0)
+	draw_rect(Rect2(0, size.y - 92, size.x, 92), Color(0.01, 0.02, 0.05, 0.6))
+	var cells := [["LEFT STICK" if pad else "MOUSE", "steer and aim"], [keys.say("shoot", pad), "shoot"], [keys.say("boost", pad), "boost"], [keys.say("slow", pad), "slow down"], ["START" if pad else "ESC", "pause"]]
 	for i in cells.size():
 		var x := mid + (i - 2) * 240.0
-		_text(Vector2(x, size.y - 68), cells[i][0], 20, CYAN, 0)
-		_text(Vector2(x, size.y - 44), cells[i][1], 20, PALE, 0, _plain)
-	_options(size.y - 16)
+		_text(Vector2(x, size.y - 50), cells[i][0], 20, CYAN, 0)
+		_text(Vector2(x, size.y - 24), cells[i][1], 20, PALE, 0, _plain)
+	if muted:
+		_text(Vector2(44, 62), "SOUND IS OFF  (%s)" % keys.say("sound"), 20, GOLD, -1)
+
+## Settings and quit, at the top right.
+func corner_box(i: int) -> Rect2:
+	return Rect2(size.x - 44.0 - 150.0 - (1 - i) * 170.0, 36.0, 150.0, 44.0)
 
 ## In rows of four, each row in the middle.
 func flight_box(k: int) -> Rect2:
 	var row := (k - 1) / 4
 	var many := mini(4, best.size() - row * 4)
 	return Rect2(size.x * 0.5 + ((k - 1) % 4 - many * 0.5) * 280.0 + 10.0, size.y * 0.27 + 140.0 + row * 86.0, 260.0, 72.0)
-
-func _options(y: float) -> void:
-	_text(Vector2(size.x * 0.5, y), "M  sound %s        I  up and down %s        F  full screen        Q  quit" % ["off" if muted else "on", "swapped" if invert else "normal"], 17, Color(PALE, 0.65), 0, _plain)
-
-func _keys(y: float) -> void:
-	var rows := [["MOUSE", "steer and aim"], ["LEFT BUTTON", "shoot"], ["RIGHT BUTTON / SHIFT", "boost"], ["SPACE / CTRL", "slow down"], ["ESC", "pause"]]
-	for i in rows.size():
-		var at := Vector2(size.x * 0.5, y + i * 30.0)
-		_text(at - Vector2(14, 0), rows[i][0], 20, CYAN, 1)
-		_text(at + Vector2(14, 0), rows[i][1], 20, PALE, -1, _plain)
-	_options(y + rows.size() * 30.0 + 14.0)
-
-func _draw_paused() -> void:
-	var mid := size * 0.5
-	_shade(0.65)
-	_text(Vector2(mid.x, mid.y - 120), "PAUSED", 80, PALE, 0)
-	_text(Vector2(mid.x, mid.y - 60), "CLICK or ESC to fly on      R  start again      Q  quit", 26, GOLD, 0)
-	_keys(mid.y + 20)
 
 ## How long the end is only watched, before the results.
 func end_wait() -> float:
@@ -462,4 +461,64 @@ func _draw_end() -> void:
 	_text(Vector2(mid.x, mid.y + 6), "%s MILES" % _commas(int(sim.miles)) if endless else _commas(int(sim.score)), 72, Color(PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 40), "NEW BEST" if new_best else ("BEST  %s MILES" if endless else "BEST  %s") % _commas(best[shown_flight]), 22, Color(GOLD if new_best else PALE, a), 0)
 	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)
+	if all_reached:
+		_text(Vector2(mid.x, mid.y - 210), "YOU HAVE REACHED EVERY PLANET", 34, Color(GOLD, a), 0)
+	_draw_trail(Vector2(size.x * (0.22 if won else 0.17), size.y * (0.66 if won else 0.5)), minf(size.x * 0.15, size.y * 0.30), a)
 	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN" if flight == shown_flight else "CLICK FOR THE ENDLESS FLIGHT" if flight == Sim.ENDLESS else "CLICK FOR THE NEXT PLANET", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)
+
+## The way flown, in 3D, turning slowly. It draws itself from start to end.
+func _draw_trail(c: Vector2, r: float, a: float) -> void:
+	if trail.size() < 8:
+		return
+	var low: Vector3 = trail[0].at
+	var high := low
+	for t in trail:
+		low = low.min(t.at)
+		high = high.max(t.at)
+	var mid := (low + high) * 0.5
+	var k := r / maxf(60.0, (high - low).length() * 0.5)
+	# Along its length first, then turned: the way always fills the picture.
+	var along: Vector3 = (trail[-1].at - trail[0].at).normalized()
+	if along.length() < 0.5:
+		along = Vector3.FORWARD
+	var side := along.cross(Vector3.UP if absf(along.y) < 0.9 else Vector3.RIGHT).normalized()
+	var flat := Basis(along, side.cross(along), side)
+	var look := Basis(Vector3.RIGHT, 0.45) * Basis(Vector3.UP, 0.6 * sin((end_age - end_wait()) * 0.35))
+	# Sideways moves are small on a long way: show them larger.
+	var wide := 3.0
+	var put := func(p: Vector3) -> Vector2:
+		var q := flat.inverse() * (p - mid)
+		q = look * Vector3(q.x, q.y * wide, q.z * wide)
+		return c + Vector2(q.x, -q.y) * k
+	var shown := int(trail.size() * clampf((end_age - end_wait() - 0.2) / 2.2, 0.0, 1.0))
+	if shown < 2:
+		return
+	var points := PackedVector2Array()
+	var tints := PackedColorArray()
+	for i in shown:
+		var fast := clampf((trail[i].speed - Sim.CRUISE) / (Sim.SURGE - Sim.CRUISE), 0.0, 1.0)
+		points.append(put.call(trail[i].at))
+		tints.append(Color(CYAN.lerp(GOLD, fast), a))
+	var card := Rect2(c - Vector2(r * 1.12, r * 0.62), Vector2(r * 2.24, r * 1.24 + 86.0))
+	draw_rect(card, Color(0.01, 0.03, 0.07, 0.72 * a))
+	draw_rect(card, Color(CYAN, 0.22 * a), false, 1.5)
+	draw_polyline_colors(points, tints, 2.5, true)
+	draw_circle(points[0], 5.0, Color(PALE, a), true, -1.0, true)
+	for i in shown:
+		var m: String = trail[i].mark
+		if m != "":
+			var tint: Color = {hit = RED, boom = GOLD, swing = VIOLET, jump = GREEN}[m]
+			draw_circle(points[i], 5.5, Color(tint, a * 0.35), true, -1.0, true)
+			draw_circle(points[i], 3.0, Color(tint, a), true, -1.0, true)
+	if shown == trail.size():
+		if sim.state == Sim.ARRIVED:
+			draw_circle(points[-1], 13.0, Color(Worlds.tint(sim.world), a), true, -1.0, true)
+		else:
+			for q: Vector2 in [Vector2(7, 7), Vector2(7, -7)]:
+				draw_line(points[-1] - q, points[-1] + q, Color(RED, a), 3.0, true)
+	_text(c + Vector2(0, r * 0.62 + 40.0), "YOUR FLIGHT", 22, Color(PALE, a), 0)
+	var said := [["hit", RED], ["blast", GOLD], ["swing", VIOLET]]
+	for i in 3:
+		var at := c + Vector2((i - 1) * 96.0 - 24.0, r * 0.62 + 66.0)
+		draw_circle(at, 4.0, Color(said[i][1], a), true, -1.0, true)
+		_text(at + Vector2(10, 6), said[i][0], 17, Color(PALE, a * 0.8), -1, _plain)

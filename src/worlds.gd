@@ -25,6 +25,10 @@ class World:
 	var turn := 0.0          # which part of it the arrival flies over
 	var tip := 0.0
 
+## Its colour on the menus.
+static func tint(level: int) -> Color:
+	return _look(level).air.lerp(_look(level).c, 0.25)
+
 ## What a flight is called.
 static func title(level: int) -> String:
 	return "ENDLESS" if level == Sim.ENDLESS else _look(level).name

@@ -8,6 +8,8 @@ var _space: Array[AudioStreamPlayer3D] = []
 var _engine := AudioStreamPlayer.new()
 var _rush := AudioStreamPlayer.new()
 var _music := AudioStreamPlayer.new()
+var _layers := AudioStreamSynchronized.new()      # calm, and what danger adds
+var _drive := 0.0
 var _well := AudioStreamPlayer.new()      # a dead star close by
 var _alarm_in := 0.0
 var _shots := 0
@@ -16,20 +18,25 @@ var _rib := 0
 var _entry := 0.0            # seconds left of diving into a planet's air
 
 func _ready() -> void:
-	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "enemy_shot", "flyby", "well", "swing", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "enemy_shot", "flyby", "well", "swing", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music_calm", "music_drive"]:
 		_s[f] = load("res://assets/sounds/%s.wav" % f)
-	for f in ["engine", "rush", "music", "well"]:
+	for f in ["engine", "rush", "music_calm", "music_drive", "well"]:
 		var w: AudioStreamWAV = _s[f]
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		w.loop_begin = 0
 		w.loop_end = int(w.get_length() * w.mix_rate)
 	# Sounds of the world go through their own bus, which echoes in the station.
 	AudioServer.add_bus()
-	AudioServer.set_bus_name(1, "World")
+	AudioServer.set_bus_name(1, "Sound")
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(2, "World")
+	AudioServer.set_bus_send(2, &"Sound")
+	AudioServer.add_bus()
+	AudioServer.set_bus_name(3, "Music")
 	_echo.room_size = 0.75
 	_echo.damping = 0.35
 	_echo.wet = 0.0
-	AudioServer.add_bus_effect(1, _echo)
+	AudioServer.add_bus_effect(2, _echo)
 	var lim := AudioEffectHardLimiter.new()
 	AudioServer.add_bus_effect(0, lim)
 	for i in 14:
@@ -46,11 +53,21 @@ func _ready() -> void:
 		p.panning_strength = 1.6
 		add_child(p)
 		_space.append(p)
+	_layers.stream_count = 2
+	_layers.set_sync_stream(0, _s.music_calm)
+	_layers.set_sync_stream(1, _s.music_drive)
+	_s.music = _layers
 	for k: Array in [[_engine, "engine"], [_rush, "rush"], [_music, "music"], [_well, "well"]]:
 		k[0].stream = _s[k[1]]
+		k[0].bus = &"Music" if k[1] == "music" else &"Sound"
 		k[0].volume_linear = 0.0
 		add_child(k[0])
 		k[0].play()
+
+## The player's two volumes, 0..1. Squared: that is how loudness feels.
+func mix(sound: float, music: float) -> void:
+	AudioServer.set_bus_volume_linear(1, sound * sound * 1.55)
+	AudioServer.set_bus_volume_linear(3, music * music * 2.0)
 
 func play(what: String, volume := 1.0, pitch := 1.0) -> void:
 	for p in _flat:
@@ -147,12 +164,20 @@ func step(s: Sim, dt: float, active: bool) -> void:
 	_rush.pitch_scale = 0.9 + 0.35 * rush
 	_ease(_well, 0.75 * s.near_star if flying else 0.0, dt)
 	_well.pitch_scale = 0.8 + 0.5 * s.near_star
-	_ease(_music, 0.0 if not active else (0.12 if s.over() or dry else 0.42), dt * 0.6)
+	_ease(_music, 0.55 if flying or not active else 0.4, dt * 0.6)
+	_drive = lerpf(_drive, danger(s) if flying and not dry else 0.0, 1.0 - exp(-dt * (0.9 if flying else 2.5)))
+	_layers.set_sync_stream_volume(1, linear_to_db(maxf(0.0001, _drive)))
 	if flying and (s.fuel < 25.0 or dry):
 		_alarm_in -= dt
 		if _alarm_in <= 0.0:
 			_alarm_in = 0.55 if dry else lerpf(0.7, 1.5, s.fuel / 25.0)
 			play("alarm", 0.26)
+
+## How hard the music drives, 0..1: how far the flight has come, speed, and trouble.
+static func danger(s: Sim) -> float:
+	var fast := clampf((s.speed - Sim.CRUISE) / (Sim.SURGE - Sim.CRUISE), 0.0, 1.0)
+	var d := 0.45 + 0.25 * s.hardness() + 0.25 * fast + (0.2 if s.inside else 0.0)
+	return clampf(d + 0.25 * minf(1.0, s.raiders.size()) + 0.2 * s.near_star, 0.0, 1.0)
 
 ## The ribs of the tunnel rush past with a beat of their own.
 func ribs(s: Sim) -> void:

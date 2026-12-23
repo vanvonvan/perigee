@@ -17,6 +17,14 @@ def n(sec):
 
 
 def save(name, buf, peak=0.9):
+    if isinstance(buf[0], list):         # left and right: soft sounds, half the rate is enough
+        two = [low(side[-RATE // 10:] + side, 9000)[RATE // 10::2] for side in buf]   # warmed up, or the loop clicks
+        top = max(max(abs(x) for x in side) for side in two)
+        data = array.array("h", (int(x / top * peak * 32767) for pair in zip(*two) for x in pair))
+        with wave.open(os.path.join(OUT, name + ".wav"), "wb") as w:
+            w.setnchannels(2); w.setsampwidth(2); w.setframerate(RATE // 2)
+            w.writeframes(data.tobytes())
+        return
     top = max(1e-9, max(abs(x) for x in buf))
     data = array.array("h", (int(max(-1, min(1, x / top * peak)) * 32767) for x in buf))
     with wave.open(os.path.join(OUT, name + ".wav"), "wb") as w:
@@ -151,18 +159,6 @@ def hit():
     return drive(add(metal, gain(slam, 1.4), gain(crush, 1.6)), 2.0)
 
 
-def bells(notes, gap, tail, bright=0.35):
-    c = n(gap * len(notes) + tail)
-    out = [0.0] * c
-    for j, f in enumerate(notes):
-        s = n(gap * j)
-        for i in range(c - s):
-            t = i / RATE
-            e = min(1, t / 0.004) * math.exp(-t * 7)
-            out[s + i] += e * (math.sin(TAU * f * t) + bright * math.sin(TAU * f * 2.01 * t) * math.exp(-t * 9))
-    return env(out, lambda t: min(1, (c / RATE - t) / 0.05))
-
-
 def chip():
     r = random.Random(9)
     c = n(0.12)
@@ -207,47 +203,153 @@ def powerdown():
     return env(low(sweep(c, lambda t: 30 + 190 * math.exp(-t * 2.4), saw), 900), lambda t: min(1, t / 0.01) * max(0, 1 - t / 1.6))
 
 
-def chord(notes, sec, rise):
+BEAT = 60 / 96
+LONG = n(BEAT * 4 * 16)          # both layers of the music: 16 bars, exactly
+# Four chords of four bars: bass, then the voices above it.
+CHORDS = [(55.0, [110.0, 164.81, 246.94, 261.63, 329.63]), (43.65, [87.31, 130.81, 220.0, 246.94, 329.63]),
+          (41.20, [82.41, 123.47, 196.0, 246.94, 293.66]), (36.71, [73.42, 110.0, 174.61, 220.0, 329.63])]
+
+
+def wrap(buf, count):
+    """What rings on past the end comes back at the start: no seam."""
+    out = buf[:count] + [0.0] * (count - len(buf))
+    for i in range(count, len(buf)):
+        out[i % count] += buf[i]
+    return out
+
+
+def music_calm():
+    """Wide, slow and dark: strings of detuned saws that open and close, over a
+    low drone. Left and right are out of step, so it fills the room."""
+    sides = []
+    bar = n(BEAT * 4)
+    for side in (0, 1):
+        r = random.Random(70 + side)
+        out = [0.0] * (LONG + n(3))
+        for c, (root, voices) in enumerate(CHORDS):
+            at, long = c * bar * 4, bar * 4 + n(2.4)
+            sec = long / RATE
+            mix = [0.0] * long
+            for v, f in enumerate(voices):
+                for det in (r.uniform(-0.0045, -0.001), r.uniform(0.001, 0.0045)):
+                    ph, step, slow, deep = r.random(), f * (1 + det) / RATE, r.uniform(0.08, 0.2), r.uniform(0, TAU)
+                    loud = [0.9, 0.8, 0.55, 0.5, 0.36][v]
+                    for i in range(long):
+                        ph += step
+                        if ph >= 1:
+                            ph -= 1
+                        if i % 64 == 0:
+                            swell = loud * (0.65 + 0.35 * math.sin(TAU * slow * i / RATE + deep))
+                        mix[i] += (2 * ph - 1) * swell
+            opened = lambda t: 420 + 1350 * (0.5 - 0.5 * math.cos(TAU * t / (sec - 2.4))) + 90 * math.sin(TAU * t * 0.31 + side)
+            mix = low(low(mix, opened), lambda t: opened(t) * 1.6)
+            drone = sweep(long, lambda t: root)
+            air = band(noise(r, long), lambda t: 700 + 260 * math.sin(TAU * t / 7.3 + side * 2), 5.0)
+            for i in range(long):
+                t = i / RATE
+                e = min(1, t / 2.4, (sec - t) / 2.4)
+                out[(at + i) % LONG] += (mix[i] * 0.16 + drone[i] * 0.10 + air[i] * 0.22) * math.sin(e * math.pi / 2)
+        sides.append(wrap(hall(out[:LONG], 2.6, 1.1), LONG))
+    return sides
+
+
+def music_drive():
+    """The same bars with a pulse under them: a growling bass, a heavy drum in
+    half time, metal and breath for the rhythm. No tune: danger has none."""
+    r = random.Random(81)
+    step = BEAT / 4
+    out = [0.0] * LONG
+    wet = [0.0] * LONG
+    def put(to, at, buf, g):
+        a = n(step * at)
+        for i, x in enumerate(buf):
+            to[(a + i) % LONG] += x * g
+    accent = [1, 0, .5, .35, 0, .7, .3, .45, .85, 0, .5, .3, .6, .25, .75, .4]
+    kick = env(sweep(n(0.5), lambda t: 41 + 125 * math.exp(-t * 30)), lambda t: min(1, t / 0.002) * math.exp(-t * 7))
+    kick = drive(add(kick, gain(env(low(noise(r, n(0.5)), 2200), lambda t: math.exp(-t * 90)), 0.5)), 1.8)
+    slam = env(band(noise(r, n(0.5)), lambda t: 420 + 900 * math.exp(-t * 18), 1.1), lambda t: math.exp(-t * 11))
+    tom = env(sweep(n(0.6), lambda t: 72 + 70 * math.exp(-t * 14)), lambda t: math.exp(-t * 6.5))
+    for s in range(16 * 16):
+        bar, k = divmod(s, 16)
+        root = CHORDS[bar // 4][0]
+        a = accent[k]
+        if a:
+            f = root * (2 if k in (5, 14) else 1)
+            # Two saws a hair apart growl; the filter opens more towards the end of each chord.
+            c = n(step * 1.7)
+            v = add(sweep(c, lambda t: f, saw), sweep(c, lambda t: f * 1.007, saw), sweep(c, lambda t: f * 2.003, saw))
+            top = 420 + 1500 * a + 420 * (bar % 4)
+            v = env(low(low(v, lambda t: 110 + top * math.exp(-t * 13)), 2600), lambda t: min(1, t / 0.004) * math.exp(-t * 7.5))
+            put(out, s, drive(v, 1.3), 0.55 * a)
+        if k in (0, 7) or k == 10 and bar % 2:
+            put(out, s, kick, 0.95 if k == 0 else 0.6)
+        if k == 8:
+            put(out, s, slam, 1.1); put(wet, s, slam, 0.9)
+        if k % 2 == 1 or k in (4, 12):
+            put(out, s, env(high(noise(r, n(0.07)), 5200), lambda t: math.exp(-t * (55 if k % 4 else 28))), 0.05 + 0.05 * r.random())
+        if bar % 4 == 3 and k in (11, 12, 14, 15):
+            put(out, s, tom, 0.55); put(wet, s, tom, 0.5)
+    # Before each new chord a breath is drawn in.
+    for c in range(4):
+        m = n(BEAT * 4)
+        pull = env(band(noise(r, m), lambda t: 300 + 2400 * (t / (BEAT * 4)) ** 2, 1.6), lambda t: (t / (BEAT * 4)) ** 3)
+        put(wet, c * 64 + 48, pull, 2.6)
+    return drive(add(out, wrap(gain(hall(wet, 1.7, 1.0), 0.7), LONG)), 1.0)
+
+
+def swell(notes, sec, up, seed):
+    """Many detuned saws behind a filter that opens (up) or shuts, in a big room."""
+    r = random.Random(seed)
     c = n(sec)
     out = [0.0] * c
     for f in notes:
-        for det in (0.997, 1.003):
-            p = f * det
-            for i in range(c):
-                out[i] += saw(TAU * p * i / RATE)
-    return env(low(out, lambda t: 300 + 2600 * math.exp(-abs(t - rise) * 1.3)), lambda t: min(1, t / rise) * min(1, max(0, (sec - t) / (sec * 0.6))))
+        for k in range(4):
+            d = 1 + r.uniform(-0.006, 0.006)
+            out = add(out, gain(sweep(c, lambda t: f * d * (1 if up else 1 - 0.10 * (t / sec) ** 2), saw), 0.22))
+    if up:
+        out = low(low(out, lambda t: 180 + 2600 * min(1, t / 0.5) * math.exp(-t * 0.9)), 3500)
+        out = env(out, lambda t: min(1, t / 0.12) * math.exp(-max(0, t - 0.6) * 1.5) * min(1, (sec - t) / 0.3))
+    else:
+        out = low(low(out, lambda t: 140 + 1500 * math.exp(-t * 1.6)), 2500)
+        out = env(out, lambda t: min(1, t / 0.03) * math.exp(-t * 1.1) * min(1, (sec - t) / 0.3))
+    return out
 
 
-def music():
-    """Eight bars at 124 beats a minute: a pulsing bass, a slow pad, soft drums."""
-    r = random.Random(12)
-    step = 60 / 124 / 4
-    total = n(step * 16 * 8)
-    out = [0.0] * total
-    roots = [55.0, 55.0, 43.65, 43.65, 65.41, 65.41, 49.0, 49.0]
-    accent = [1, .45, .6, .8, .4, .7, .9, .5, 1, .45, .6, .8, .5, .75, .6, .85]
-    octave = [1, 1, 2, 1, 1, 2, 1, 1, 1, 1, 2, 1, 3, 1, 2, 1]
-    def put(at, buf):
-        for i, x in enumerate(buf):
-            out[(at + i) % total] += x        # wraps round, so the loop has no seam
-    for s in range(16 * 8):
-        bar, k = divmod(s, 16)
-        f = roots[bar] * octave[k]
-        a = accent[k]
-        note = env(sweep(n(step * 1.5), lambda t: f, saw), lambda t: min(1, t / 0.003) * math.exp(-t * 11))
-        put(n(step * s), gain(low(note, lambda t: 160 + 1500 * a * math.exp(-t * 20)), 0.55 * a))
-        if k % 4 == 0:
-            put(n(step * s), gain(env(sweep(n(0.22), lambda t: 44 + 110 * math.exp(-t * 38)), lambda t: math.exp(-t * 15)), 0.75))
-        if k % 4 == 2:
-            put(n(step * s), gain(env(high(noise(r, n(0.05)), 7000), lambda t: math.exp(-t * 75)), 0.13))
-        if k in (4, 12):
-            put(n(step * s), gain(env(high(low(noise(r, n(0.16)), 5000), 900), lambda t: math.exp(-t * 24)), 0.2))
-    for bar in range(0, 8, 2):
-        f = roots[bar] * 4
-        sec = step * 32 + 0.5
-        for m in (1, 1.5, 2, 2.4 if bar == 0 else 2.52):
-            put(n(step * 16 * bar), gain(env(low(add(sweep(n(sec), lambda t: f * m, saw), sweep(n(sec), lambda t: f * m * 1.004, saw)), 700), lambda t: min(1, t / 0.6) * min(1, max(0, (sec - t) / 0.6))), 0.045))
-    return drive(out, 1.1)
+def win():
+    r = random.Random(91)
+    hit = env(sweep(n(1.6), lambda t: 38 + 90 * math.exp(-t * 11)), lambda t: math.exp(-t * 2.6))
+    air = env(band(noise(r, n(2.4)), lambda t: 400 + 2600 * math.exp(-t * 1.2), 1.4), lambda t: min(1, t / 0.2) * math.exp(-t * 1.6))
+    return hall(drive(add(gain(swell([55, 110, 164.81, 220, 277.18, 329.63], 3.0, True, 92), 0.55), gain(hit, 0.9), gain(air, 0.7)), 1.2), 2.6, 1.0)
+
+
+def lose():
+    hit = env(sweep(n(2.0), lambda t: 30 + 80 * math.exp(-t * 7)), lambda t: math.exp(-t * 1.9))
+    return hall(drive(add(gain(swell([55, 82.41, 87.31, 130.81], 2.6, False, 93), 0.6), gain(hit, 0.9)), 1.3), 2.2, 0.9)
+
+
+def fuel():
+    """A valve opens and the tank fills: a rush that rises, and the engine's hum."""
+    r = random.Random(94)
+    c = n(0.7)
+    gush = env(band(noise(r, c), lambda t: 380 + 2300 * (t / 0.7) ** 1.4, 2.2), lambda t: min(1, t / 0.03) * (1 - t / 0.7) ** 1.2)
+    hum = env(low(add(sweep(c, lambda t: 82 + 100 * t / 0.7, saw), sweep(c, lambda t: (82 + 100 * t / 0.7) * 1.5, saw)), lambda t: 500 + 1500 * t), lambda t: min(1, t / 0.05) * (1 - t / 0.7))
+    clack = env(band(noise(r, c), lambda t: 1500, 3.0), lambda t: math.exp(-t * 70))
+    return hall(drive(add(gain(gush, 5.0), gain(hum, 0.55), gain(clack, 3.0)), 1.3), 0.6, 0.35)
+
+
+def repair():
+    """Two plates lock in place, a motor drives them home."""
+    r = random.Random(95)
+    c = n(0.75)
+    motor = env(low(sweep(c, lambda t: 120 + 160 * min(1, t / 0.4), saw), 1500), lambda t: min(1, t / 0.04) * (1 if t < 0.36 else math.exp(-(t - 0.36) * 22)))
+    out = gain(motor, 0.4)
+    for at, g in ((0.0, 0.7), (0.38, 1.0)):
+        k = add(gain(band(noise(r, n(0.3)), lambda t: 1150, 7.0), 5.0), gain(band(noise(r, n(0.3)), lambda t: 2650, 9.0), 4.0), gain(sweep(n(0.3), lambda t: 70 + 120 * math.exp(-t * 40)), 1.1))
+        k = env(k, lambda t: math.exp(-t * 19))
+        for i, x in enumerate(k):
+            if n(at) + i < c:
+                out[n(at) + i] += x * g
+    return hall(drive(out, 1.3), 0.7, 0.4)
 
 
 def enemy_shot():
@@ -363,11 +465,8 @@ JOBS = {
     "boom_big": lambda: boom(6, 1.0), "boom_fuel": boom_fuel,
     "whoosh1": lambda: whoosh(1), "whoosh2": lambda: whoosh(2),
     "hit": hit, "chip": chip, "clang": lambda: metal(4, 610, 0.32, 13, 0.7), "crash": crash, "engine": engine, "rush": rush, "alarm": alarm, "powerdown": powerdown,
-    "fuel": lambda: bells([523.25, 659.25, 783.99, 1046.5], 0.06, 0.45),
-    "repair": lambda: bells([392.0, 587.33, 880.0], 0.09, 0.6, 0.15),
-    "win": lambda: chord([110, 164.81, 220, 277.18, 329.63, 440], 5.0, 0.9),
-    "lose": lambda: chord([55, 82.41, 98.0, 130.81], 3.6, 0.15),
-    "music": music,
+    "fuel": fuel, "repair": repair, "win": win, "lose": lose,
+    "music_calm": music_calm, "music_drive": music_drive,
 }
 
 
