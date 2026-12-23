@@ -18,7 +18,7 @@ var freeze := 0.0
 var hurt := 0.0
 var hurt_side := 0.0
 var end_age := 0.0
-var best := {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
+var best := {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0}
 var flight := 1
 var muted := false
 var invert := false
@@ -198,6 +198,28 @@ func _stage(what: String) -> void:
 					shot.vel = way * Sim.BOLT_SPEED
 					sim.bolts.append(shot)
 			_begin()
+		"guards":
+			# Viridian (--flight=7): --s=0 a guarded swarm, 1 the station's guards.
+			lesson = 99
+			_hands_off = bot.skill < 0.0
+			if _hands_off:
+				bot = null
+			if int(_args.get("s", "0")) == 1:
+				sim.pos = sim.station.spot(-1150.0, Vector2.ZERO)
+				sim.rocks = sim.rocks.filter(func(r): return r.pos.distance_to(sim.pos) > 300.0)
+			sim._face((sim.planet_pos - sim.pos).normalized())
+			if int(_args.get("s", "0")) == 0:
+				var had := sim.rocks.size()
+				sim._lay_swarm()
+				var back := (sim.planet_pos - sim.pos).normalized() * 700.0
+				for r in sim.rocks.slice(had):
+					r.pos -= back
+					r.age = 9.0
+				for r in sim.raiders:
+					r.pos -= back
+					r.hub -= back
+				sim.pickups[-1].pos -= back
+			_begin()
 		"machine":
 			# Cinder's machines (--flight=5): --s=0 arms, 1 wheels, 2 scissors, --boom blows it up.
 			lesson = 99
@@ -266,7 +288,7 @@ func _fit_window() -> void:
 ## Keeps very large screens fast. The words and gauges always stay sharp.
 func _fit_pixels() -> void:
 	var w := get_window().size
-	get_viewport().scaling_3d_scale = clampf(sqrt((PIXELS_STATION if flight == 2 else PIXELS) / maxf(1.0, w.x * w.y)), 0.6, 1.0)
+	get_viewport().scaling_3d_scale = clampf(sqrt((PIXELS_STATION if flight == 2 or flight == Sim.LAST else PIXELS) / maxf(1.0, w.x * w.y)), 0.6, 1.0)
 
 func _testing() -> bool:
 	return _args.has("shots") or _args.has("perf")
@@ -374,7 +396,7 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				go = true
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7:
 				if screen == "title":
 					_pick((e as InputEventKey).physical_keycode - KEY_0)
 				return
@@ -555,7 +577,10 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 			if d.kind == Station.DOOR and far > 0.0 and far < 620.0:
 				hud.prompt = "SHOOT THE RED CORE TO OPEN THE DOOR"
 				return
-	if sim.station and lesson >= 3 and sim.time < 7.0:
+	if sim.level == Sim.LAST and lesson >= 3 and sim.time < 9.0:
+		hud.prompt = "THE LAST PLANET. RAIDERS GUARD THE FUEL: SHOOT THE CAN IN THEIR MIDDLE"
+		return
+	if sim.station and lesson >= 3 and sim.level == 2 and sim.time < 7.0:
 		hud.prompt = "THE STATION IS A FAST SHORTCUT, BUT DON'T TOUCH ITS ORANGE GATES"
 		return
 	if sim.level == 3 and lesson >= 3 and sim.time < 6.0:

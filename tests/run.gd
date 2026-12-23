@@ -492,7 +492,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 5: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 6: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 5: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 6: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 7: {0.0: [0, 5], 0.5: [4, 9], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -564,6 +564,54 @@ func test_raiders_pass_by_once() -> bool:
 				turned = maxf(turned, before.angle_to(r.vel.normalized()))
 			ok(turned < 1.0 and r.bend == bend, "it doesn't turn after the ship (%.2f)" % turned)
 			ok(s.raiders.is_empty(), "and is gone")
+	return true
+
+## On the last planet: guards stay at their post, and a can in the middle gets them all.
+func test_guards_stay_at_their_post() -> bool:
+	var s := empty()
+	s.level = Sim.LAST
+	s._posted = true
+	s._post_guards(Vector3(0, 0, -900), Vector3(0, 0, -1), 3, Sim.POST_R)
+	var shots := 0
+	for i in 240:
+		s._move_raiders(1.0 / 60.0)
+		s.pos.z -= 2.0
+		shots += s.events.filter(func(e): return e.t == "enemy_shot").size()
+		s.events.clear()
+		s.slugs.clear()
+		for r in s.raiders:
+			ok(absf(r.pos.distance_to(Vector3(0, 0, -900)) - Sim.POST_R) < 0.5, "it circles its post")
+	ok(s.raiders.size() == 3 and shots >= 8, "they shoot at who comes near (%d)" % shots)
+	s._add_pickup(Vector3(0, 0, -900), Sim.FUEL)
+	s._blow_up(s.pickups[-1])
+	for i in 60:
+		s._move_waves(1.0 / 60.0)
+	ok(s.raiders.is_empty() and s.raiders_down == 3, "one blast gets them all")
+	s._post_guards(Vector3(0, 0, -900), Vector3(0, 0, -1), 3, Sim.POST_R)
+	s.pos = Vector3(0, 0, -1400)
+	for i in 60:
+		s._move_raiders(1.0 / 60.0)
+	ok(s.raiders.is_empty(), "whoever is past is rid of them")
+	return true
+
+## The last planet brings every danger, each in its turn.
+func test_last_planet_brings_everything() -> bool:
+	var s := Sim.new(5, 12500.0, Sim.LAST)
+	var met := {}
+	while s.gap() > 50.0 and s.time < 200.0:
+		# Carried along by hand, unhurt, so that all of it goes by.
+		s.step(1.0 / 60.0, Sim.Controls.new())
+		s.state = Sim.FLYING
+		s.hull = 100.0
+		s.fuel = 100.0
+		s.pos = s.planet_pos.normalized() * (s.time * 200.0) + Vector3(0, 700, 0)
+		s._face((s.planet_pos - s.pos).normalized())
+		if s.swarms > 0: met.swarm = true
+		if s.raiders.any(func(r): return r.wheel != Vector3.ZERO): met.guards = true
+		if s.stars.size() > 0: met.star = true
+		if s.machines > 0: met.machine = true
+		if s.raids > 0: met.raid = true
+	ok(s.station != null and met.size() == 5, "everything comes: %s" % [met.keys()])
 	return true
 
 func test_raider_shots_can_be_dodged() -> bool:

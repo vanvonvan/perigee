@@ -56,7 +56,8 @@ func _decide(s: Sim) -> void:
 		var line := Vector2((s.station.place.affine_inverse() * s.pos).x, (s.station.place.affine_inverse() * s.pos).y).length()
 		if at < -Station.MOUTH:
 			# Line up first, then go in.
-			goal = s.station.place * Vector3(0, 0, maxf(60.0, -at - 330.0) if line > 14.0 else -200.0)
+			# Near the entrance only small corrections: aim well down the tunnel.
+			goal = s.station.place * Vector3(0, 0, -at - 330.0 if line > 14.0 and at < -650.0 else -200.0)
 	# Fetch fuel or repairs when needed and in front.
 	var best := 700.0
 	var lining_up := goal != s.planet_pos and s.fuel > 20.0

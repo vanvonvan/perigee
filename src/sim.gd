@@ -44,6 +44,8 @@ const SPLITS := 6.5           # on Bronte, rocks at least this big break into th
 const RAIDER_R := 9.0         # raiders: they fly past and shoot, and never turn back
 const SLUG_SPEED := 380.0
 const CHARGE := 0.55          # their guns glow this long before a burst
+const LAST := 7              # the planet where all the dangers work together
+const POST_R := 112.0        # how far out guards circle: a fuel blast in the middle gets them
 const JOLT := 190.0            # how fast a fuel blast throws a sphere of steel, right beside it
 const UNITS_PER_MILE := 10.0
 
@@ -112,6 +114,8 @@ class Raider:
 	var charge := 0.0        # 0..1, the glow before it
 	var left := 0            # shots left in this burst
 	var from_behind := false
+	var hub := Vector3.ZERO  # what a guard circles; it stays at its post
+	var wheel := Vector3.ZERO    # zero for raiders that fly past
 	var passed := false
 
 class Slug:
@@ -173,6 +177,7 @@ var waves: Array[Wave] = []
 var raiders: Array[Raider] = []
 var slugs: Array[Slug] = []
 var raids := 0
+var _posted := false         # the station's guards
 var raiders_down := 0
 var _raid_in := 4.0
 var stars: Array[Star] = []
@@ -201,6 +206,10 @@ func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	level = level_
 	if level == 3:
 		field_n = 560
+	if level == LAST:
+		distance = 15000.0
+		_swarm_in = 150.0
+		_star_in = 100.0
 	# The planet is off to one side, so that finding it is the first thing to do.
 	var side := -1.0 if rng.randf() < 0.5 else 1.0
 	planet_pos = Vector3(side * 0.42, 0.10, -1.0).normalized() * (distance + planet_r)
@@ -209,6 +218,9 @@ func _init(seed_value: int, distance := 12500.0, level_ := 1) -> void:
 	if level == 2:
 		var way := planet_pos.normalized()
 		station = Station.new(way * 3400.0, way)
+	elif level == LAST:
+		var way := planet_pos.normalized()
+		station = Station.new(way * 4000.0, way)
 	for i in field_n:
 		var p := _in_ball(FIELD_R)
 		if p.length() > 130.0:
@@ -230,6 +242,20 @@ func gap() -> float:
 func progress() -> float:
 	return 1.0 - best_gap / start_gap
 
+## Is this danger about here? Each is called by the planet that brought it. On
+## the last one they come in turns, and work together: guarded swarms, a guarded
+## station (its own thing), dead stars in steel rings, machines and raiders.
+func brings(danger: int) -> bool:
+	if level != LAST:
+		return level == danger
+	var flown := start_gap - best_gap
+	match danger:
+		3: return flown < 2300.0
+		6: return flown > 5900.0 and flown < 8000.0
+		5: return flown > 8900.0
+		4: return flown > 9700.0
+	return false
+
 func multiplier() -> int:
 	return 1 + mini(4, int(chain / 4.0))
 
@@ -247,7 +273,7 @@ func step(dt: float, c: Controls) -> void:
 		_touch_station(from, dt)
 		if over():
 			return
-	if level == 6:
+	if level == 6 or level == LAST:
 		_pull(dt)
 		if over():
 			return
@@ -446,7 +472,7 @@ func _destroy(r: Rock, splits := true) -> void:
 	events.append({t = "boom", pos = r.pos, r = r.r, vel = r.vel, kind = r.kind, points = worth})
 	if r.kind == FUEL_ROCK:
 		_add_pickup(r.pos, FUEL)
-	elif splits and level == 3 and r.r >= SPLITS:
+	elif splits and brings(3) and r.r >= SPLITS:
 		_split(r)
 	r.dead = true
 	rocks.erase(r)
@@ -946,6 +972,8 @@ func _stock_station() -> void:
 func _spawn(dt: float) -> void:
 	if inside:
 		_stock_station()
+		if level == LAST:
+			_star_due(dt)        # seen on the way out
 		return
 	while refill and rocks.size() < field_n - 60:      # the station used some up
 		var lost := _add_rock(pos, _in_ball(9.0), _size())
@@ -958,22 +986,22 @@ func _spawn(dt: float) -> void:
 		var big := _size()
 		var at := _ahead(first_seen(big, speed), rng.randfn(0.0, 42.0), rng.randfn(0.0, 30.0))
 		_add_rock(at, _in_ball(10.0), big)
-	if level == 3:
+	if brings(3):
 		_swarm_in -= dt * speed
 		if _swarm_in <= 0.0:
 			_lay_swarm()
-	if level == 6:
-		_star_in -= dt * speed
-		if _star_in <= 0.0:
-			_add_star()
-	if level == 5:
+	_star_due(dt)
+	if brings(5):
 		_machine_in -= dt * speed
 		if _machine_in <= 0.0:
 			_lay_machine()
-	if level == 4:
+	if brings(4):
 		_raid_in -= dt
 		if _raid_in <= 0.0:
 			_raid()
+	if level == LAST and not _posted and station.along(pos) > -1700.0:
+		_posted = true
+		_post_guards(station.spot(-Station.MOUTH - 430.0, Vector2.ZERO), -station.place.basis.z, 3, 150.0)
 	_steel_in -= dt * speed
 	if _steel_in <= 0.0:
 		_lay_steel()
@@ -1007,6 +1035,12 @@ func _spawn(dt: float) -> void:
 			var side := -1.0 if rng.randf() < 0.5 else 1.0
 			_add_pickup(_ahead(640.0, side * rng.randf_range(40.0, 120.0), rng.randf_range(-40.0, 40.0)), REPAIR)
 
+func _star_due(dt: float) -> void:
+	if brings(6):
+		_star_in -= dt * speed
+		if _star_in <= 0.0:
+			_add_star()
+
 ## A thick swarm on the way to the planet: go round it, or through it for the
 ## fuel in the middle, or shoot the fuel and blow the swarm up.
 func _lay_swarm() -> void:
@@ -1029,6 +1063,8 @@ func _lay_swarm() -> void:
 			off = off.normalized() * 24.0       # room for the can
 		_add_rock(at + off, drift + _in_ball(3.0), big)
 	_add_pickup(at, FUEL)
+	if level == LAST:
+		_post_guards(at, way, 2 + mini(swarms - 1, 1), POST_R)
 
 # ---- dead stars ----
 
@@ -1054,7 +1090,9 @@ func _add_star() -> void:
 	stars.append(s)
 	var u := s.axis.cross(way).normalized()
 	var v := s.axis.cross(u)
-	for i in 20:
+	if level == LAST:
+		_ring_star(s, way, right, up)
+	for i in 0 if level == LAST else 20:
 		var b := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(165.0, 270.0)
 		var off := (u * cos(b) + v * sin(b)) * out + s.axis * rng.randfn(0.0, 7.0)
@@ -1064,6 +1102,20 @@ func _add_star() -> void:
 		k.wheel = s.axis * 95.0 / out
 	if rng.randf() < 0.6:
 		_add_pickup(s.pos - side * 165.0, FUEL)
+
+## Steel turns round the star: a hoop with gaps, and three arms inside. Between
+## the arms there is always room to swing past.
+func _ring_star(s: Star, way: Vector3, right: Vector3, up: Vector3) -> void:
+	var wheel := way * rng.randf_range(0.26, 0.36) * (1.0 if rng.randf() < 0.5 else -1.0)
+	var start := rng.randf_range(0.0, TAU)
+	for i in 36:
+		if i % 12 < 8:
+			var a := start + i * TAU / 36.0
+			_add_part(s.pos, (right * cos(a) + up * sin(a)) * 250.0, 14.0, wheel)
+	for arm in 3:
+		var a := start + (arm * 12 + 3.5) * TAU / 36.0
+		for k in 4:
+			_add_part(s.pos, (right * cos(a) + up * sin(a)) * (136.0 + k * 29.0), 11.5, wheel)
 
 ## A shot's way near dead stars: it curves, keeps its speed, and is gone (zero)
 ## once it is inside. Much stronger than in life, or nobody would see it.
@@ -1164,13 +1216,34 @@ func _raid() -> void:
 		r.wait = 0.5 + i * 0.35
 		raiders.append(r)
 
+## Guards circle what they guard, and shoot at a ship that comes near. They
+## stay there: whoever is past them is rid of them.
+func _post_guards(at: Vector3, way: Vector3, count: int, out: float) -> void:
+	var side := way.cross(Vector3.UP).normalized()
+	var start := rng.randf_range(0.0, TAU)
+	var wheel := way * 0.62 * (1.0 if rng.randf() < 0.5 else -1.0)
+	for i in count:
+		var r := Raider.new()
+		_next_id += 1
+		r.id = _next_id
+		r.hub = at
+		r.wheel = wheel
+		r.pos = at + side.rotated(way, start + i * TAU / count) * out
+		r.vel = wheel.cross(r.pos - at)
+		r.wait = 0.3 + i * 0.7
+		raiders.append(r)
+
 func _move_raiders(dt: float) -> void:
 	for i in range(raiders.size() - 1, -1, -1):
 		var r := raiders[i]
 		r.age += dt
 		r.flash = maxf(0.0, r.flash - dt * 7.0)
-		r.vel += r.bend * dt
-		r.pos += r.vel * dt
+		if r.wheel != Vector3.ZERO:
+			r.pos = r.hub + (r.pos - r.hub).rotated(r.wheel.normalized(), r.wheel.length() * dt)
+			r.vel = r.wheel.cross(r.pos - r.hub)
+		else:
+			r.vel += r.bend * dt
+			r.pos += r.vel * dt
 		var d := r.pos - pos
 		var far := d.length()
 		var rel := r.vel - velocity()
@@ -1178,7 +1251,7 @@ func _move_raiders(dt: float) -> void:
 			r.passed = true
 			if far < 220.0:
 				events.append({t = "flyby", pos = r.pos, side = basis().x.dot(d.normalized())})
-		if r.age > 3.0 and far > 1300.0 or r.passed and d.dot(forward()) < 0.0 and far > 260.0:
+		if r.age > 3.0 and far > (1700.0 if r.wheel != Vector3.ZERO else 1300.0) or r.passed and d.dot(forward()) < 0.0 and far > 260.0:
 			raiders.remove_at(i)
 			continue
 		if far < RAIDER_R + SHIP_R and safe <= 0.0 and calm <= 0.0:
@@ -1199,7 +1272,7 @@ func _move_raiders(dt: float) -> void:
 			slugs.remove_at(i)
 			continue
 		k.pos += k.vel * dt
-		if k.life <= 0.0 or _slug_hits_rock(k):
+		if k.life <= 0.0 or inside or _slug_hits_rock(k):
 			slugs.remove_at(i)
 			continue
 		# Both move: where were they closest during this step?
@@ -1214,12 +1287,12 @@ func _move_raiders(dt: float) -> void:
 ## Only from in front, where the player can see it coming, and not from so
 ## close that there is no time to swerve.
 func _raider_shoots(r: Raider, d: Vector3, far: float, dt: float) -> void:
-	var sees := d.normalized().dot(forward()) > 0.55 and far > 190.0 and far < 780.0
+	var sees := not inside and d.normalized().dot(forward()) > 0.55 and far > 190.0 and far < 780.0
 	if r.left > 0:
 		r.wait -= dt
 		if r.wait <= 0.0:
 			r.left -= 1
-			r.wait = 0.13 if r.left > 0 else 1.5
+			r.wait = 0.13 if r.left > 0 else (2.3 if r.wheel != Vector3.ZERO else 1.5)
 			_fire_at_ship(r)
 		return
 	if not sees:
@@ -1259,7 +1332,7 @@ func _raider_hits_rock(r: Raider) -> bool:
 		var room := k.r + RAIDER_R * 0.6
 		if k.pos.distance_squared_to(r.pos) > room * room:
 			continue
-		if k.kind == STEEL or k.r > 9.0:
+		if k.kind == STEEL or k.r > 9.0 and r.wheel == Vector3.ZERO:
 			_down(r, false)
 			return true
 		events.append({t = "boom", pos = k.pos, r = k.r, vel = k.vel, kind = k.kind, points = 0})
@@ -1304,7 +1377,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3, 1.2][mini(level, 6) - 1] as float) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3, 1.2, 1.5][mini(level, 7) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()
