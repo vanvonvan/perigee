@@ -18,7 +18,7 @@ var freeze := 0.0
 var hurt := 0.0
 var hurt_side := 0.0
 var end_age := 0.0
-var best := {1: 0, 2: 0, 3: 0, 4: 0, 5: 0}
+var best := {1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0}
 var flight := 1
 var muted := false
 var invert := false
@@ -170,6 +170,26 @@ func _stage(what: String) -> void:
 				r.pos -= way * 800.0
 				r.age = 9.0
 			sim.pickups[-1].pos -= way * 800.0
+			_begin()
+		"star":
+			# A dead star on Nyx (--flight=6): --s=80 is how far off the line it lies.
+			lesson = 99
+			_hands_off = bot.skill < 0.0
+			if _hands_off:
+				bot = null
+			sim._face((sim.planet_pos - sim.pos).normalized())
+			var had := sim.rocks.size()
+			sim._add_star()
+			var way := (sim.planet_pos - sim.pos).normalized()
+			var back := sim.stars[0].pos - (sim.pos + way * 620.0 + sim.basis() * Vector3(float(_args.get("s", "80")), 10, 0))
+			sim.stars[0].pos -= back
+			sim.stars[0].age = 9.0
+			for r in sim.rocks.slice(had):
+				r.pos -= back
+				r.hub -= back
+				r.age = 9.0
+			for p in sim.pickups:
+				p.pos -= back
 			_begin()
 		"machine":
 			# Cinder's machines (--flight=5): --s=0 arms, 1 wheels, 2 scissors, --boom blows it up.
@@ -347,7 +367,7 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				go = true
-			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+			KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6:
 				if screen == "title":
 					_pick((e as InputEventKey).physical_keycode - KEY_0)
 				return
@@ -533,6 +553,9 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 		return
 	if sim.level == 3 and lesson >= 3 and sim.time < 6.0:
 		hud.prompt = "BIG ROCKS BREAK INTO PIECES HERE: SHOOT THEM EARLY"
+		return
+	if sim.level == 6 and lesson >= 3 and sim.swings == 0 and sim.stars.size() > 0 and sim.time < 30.0:
+		hud.prompt = "PASS CLOSE BY A DEAD STAR AND IT THROWS YOU ON. DON'T FALL IN"
 		return
 	if sim.level == 5 and lesson >= 3 and sim.machines > 0 and sim.time < 12.0:
 		hud.prompt = "STEEL MACHINES: FLY BETWEEN THE ARMS, OR BLOW THEM APART WITH FUEL"

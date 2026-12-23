@@ -170,12 +170,24 @@ func _round_steel(s: Sim, goal: Vector3) -> Vector3:
 			continue
 		var d := r.pos - s.pos
 		var along := d.dot(way)
-		if along < -5.0 or along > lerpf(330.0, 520.0, skill) or along > s.pos.distance_to(goal):
+		if along < -5.0 or along > lerpf(330.0, 520.0, skill) * maxf(1.0, s.speed / Sim.CRUISE) or along > s.pos.distance_to(goal):
 			continue
 		near.append(r)
 		var when := along / s.speed
 		if (_later(r, when) - s.pos - way * along).length() < r.r + room and (first == null or along < (first.pos - s.pos).dot(way)):
 			first = r
+	# Swings past a dead star, but keeps well clear of it.
+	for star in s.stars:
+		var d := star.pos - s.pos
+		var along := d.dot(way)
+		if along < -20.0 or along > 700.0 * maxf(1.0, s.speed / Sim.CRUISE):
+			continue
+		var k := Sim.Rock.new()
+		k.pos = star.pos
+		k.r = lerpf(62.0, 74.0, skill)
+		near.append(k)
+		if (d - way * along).length() < k.r + room and (first == null or along < (first.pos - s.pos).dot(way)):
+			first = k
 	if first == null:
 		return goal
 	var far := maxf(30.0, (first.pos - s.pos).dot(way))

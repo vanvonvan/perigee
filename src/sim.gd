@@ -15,6 +15,11 @@ const FIELD_R := 700.0       # rocks live inside this distance
 const FIELD_N := 420
 const FRONTAL := 0.65        # how far off the middle of a sphere a crash is still head-on, 0-1
 const STEEL_CRASH := 9
+const STAR_CRASH := 10
+const PULL := 5200.0         # of a dead star: speed towards it, times the distance
+const PULL_FAR := 520.0
+const SWING_R := 150.0       # pass a star closer than this and it throws you on
+const SURGE := 330.0
 const SPECK := 75.0          # new rocks start this many times their size away, so they look tiny
 const WARNING := 3.6         # and at least this many seconds of flying away
 const BOLT_SPEED := 1100.0
@@ -84,6 +89,14 @@ class Wave:
 	var burnt_out := false
 	var felt := false        # has it passed the ship?
 	var thrown := {}         # the steel it has passed
+
+class Star:
+	var pos: Vector3
+	var r := 28.0
+	var axis: Vector3        # of the disc round it
+	var age := 0.0
+	var least := 1e9         # how close the ship came
+	var used := false
 
 class Raider:
 	var pos: Vector3
@@ -160,6 +173,12 @@ var slugs: Array[Slug] = []
 var raids := 0
 var raiders_down := 0
 var _raid_in := 4.0
+var stars: Array[Star] = []
+var swings := 0
+var surge := 0.0             # seconds left of the push from a swing: fast, and free
+var near_star := 0.0         # 0..1, how hard one pulls now
+var _fall := Vector3.ZERO
+var _star_in := 500.0
 var machines := 0
 var _machine_in := 300.0     # units of flight until the next machine
 var events: Array[Dictionary] = []
@@ -226,6 +245,10 @@ func step(dt: float, c: Controls) -> void:
 		_touch_station(from, dt)
 		if over():
 			return
+	if level == 6:
+		_pull(dt)
+		if over():
+			return
 	_burn(dt)
 	if over():
 		return
@@ -266,7 +289,11 @@ func _fly(dt: float, c: Controls) -> void:
 		want = 80.0
 	elif inside:
 		want = BOOST if boosting else (130.0 if braking else TUNNEL)
-	speed = lerpf(speed, want, 1.0 - exp(-dt * (0.35 if drifting else 2.6)))
+	if surge <= 0.0:
+		speed = lerpf(speed, want, 1.0 - exp(-dt * (0.35 if drifting else 2.6)))
+	if surge > 0.0:
+		speed = lerpf(speed, SURGE, 1.0 - exp(-dt * 3.0))
+	surge = maxf(0.0, surge - dt)
 	var stick := c.stick.limit_length(1.0)
 	var rate := Vector2(1.45, 1.2)
 	if boosting:
@@ -282,7 +309,7 @@ func _fly(dt: float, c: Controls) -> void:
 		_guide(dt)
 	else:
 		_guided = false
-	pos += (velocity() + push) * dt
+	pos += (velocity() + push + _fall) * dt
 	push *= exp(-dt * 2.4)
 	safe = maxf(0.0, safe - dt)
 	calm = maxf(0.0, calm - dt)
@@ -293,7 +320,7 @@ func _burn(dt: float) -> void:
 		if drift_left <= 0.0:
 			_lose("OUT OF FUEL")
 		return
-	if inside:
+	if inside or surge > 0.0:
 		return
 	var burn := 100.0 / FUEL_SECONDS
 	if boosting:
@@ -929,6 +956,10 @@ func _spawn(dt: float) -> void:
 		_swarm_in -= dt * speed
 		if _swarm_in <= 0.0:
 			_lay_swarm()
+	if level == 6:
+		_star_in -= dt * speed
+		if _star_in <= 0.0:
+			_add_star()
 	if level == 5:
 		_machine_in -= dt * speed
 		if _machine_in <= 0.0:
@@ -959,7 +990,7 @@ func _spawn(dt: float) -> void:
 		_cross(5 + rng.randi() % 4 if rng.randf() < 0.22 else 1)
 	_fuel_in -= dt
 	if _fuel_in <= 0.0:
-		_fuel_in = 34.0 if level == 3 else 16.0      # on Bronte it is in the swarms
+		_fuel_in = 34.0 if level == 3 else 24.0 if level == 6 else 16.0      # on Bronte it is in the swarms
 		var a := rng.randf_range(0.0, TAU)
 		var out := rng.randf_range(40.0, 130.0)
 		_add_pickup(_ahead(640.0, cos(a) * out, sin(a) * out * 0.6), FUEL)
@@ -992,6 +1023,84 @@ func _lay_swarm() -> void:
 			off = off.normalized() * 24.0       # room for the can
 		_add_rock(at + off, drift + _in_ball(3.0), big)
 	_add_pickup(at, FUEL)
+
+# ---- dead stars ----
+
+## A dead star beside the way, near enough that flying straight on ends in it.
+## Rocks circle it, and often fuel waits close by.
+func _add_star() -> void:
+	var way := (planet_pos - pos).normalized()
+	if way.dot(forward()) < 0.4:
+		_star_in = 60.0
+		return
+	_star_in = lerpf(2000.0, 1400.0, progress()) * rng.randf_range(0.85, 1.15)
+	var far := first_seen(27.0, speed)
+	if gap() < far + 300.0:
+		return
+	var s := Star.new()
+	s.r = rng.randf_range(25.0, 33.0)
+	var a := rng.randf_range(0.0, TAU)
+	var right := way.cross(Vector3.UP).normalized()
+	var up := right.cross(way)
+	var side := right * cos(a) + up * sin(a)
+	s.pos = pos + way * far + side * rng.randf_range(20.0, 85.0)
+	s.axis = (up + right * rng.randf_range(-0.7, 0.7) + way * rng.randf_range(0.15, 0.6) * (1.0 if rng.randf() < 0.5 else -1.0)).normalized()
+	stars.append(s)
+	var u := s.axis.cross(way).normalized()
+	var v := s.axis.cross(u)
+	for i in 20:
+		var b := rng.randf_range(0.0, TAU)
+		var out := rng.randf_range(165.0, 270.0)
+		var off := (u * cos(b) + v * sin(b)) * out + s.axis * rng.randfn(0.0, 7.0)
+		var k := _add_rock(s.pos + off, Vector3.ZERO, rng.randf_range(2.5, 8.0))
+		k.threat = true          # gone when left behind
+		k.hub = s.pos
+		k.wheel = s.axis * 95.0 / out
+	if rng.randf() < 0.6:
+		_add_pickup(s.pos - side * 95.0, FUEL)
+
+## Everything falls towards a star. Whoever passes close and gets away again is
+## thrown on: fast for some seconds, for no fuel.
+func _pull(dt: float) -> void:
+	var want := Vector3.ZERO
+	near_star = 0.0
+	for i in range(stars.size() - 1, -1, -1):
+		var s := stars[i]
+		s.age += dt
+		var d := s.pos - pos
+		var far := d.length()
+		if far < s.r + SHIP_R:
+			hull = 0.0
+			crashed = STAR_CRASH
+			_lose("PULLED INTO A DEAD STAR")
+			return
+		if far > 500.0 and d.dot(forward()) < 0.0:
+			stars.remove_at(i)
+			continue
+		if far < PULL_FAR:
+			want += d / far * minf(PULL / far, 120.0) * smoothstep(PULL_FAR, PULL_FAR * 0.6, far)
+			near_star = maxf(near_star, clampf(1.0 - (far - s.r) / 260.0, 0.0, 1.0))
+		s.least = minf(s.least, far)
+		if not s.used and s.least < SWING_R and far > s.least + 25.0 and d.dot(forward()) < 0.0:
+			s.used = true
+			var close := clampf((SWING_R - s.least) / (SWING_R - 50.0), 0.0, 1.0)
+			surge = 2.2 + 1.8 * close
+			swings += 1
+			chain += 1.0 + 2.0 * close
+			var worth := int(200.0 + 500.0 * close) * multiplier()
+			score += worth
+			events.append({t = "swing", pos = pos, points = worth, close = close})
+		for k in rocks:
+			if k.kind == STEEL or k.wheel != Vector3.ZERO:
+				continue
+			var e := s.pos - k.pos
+			var out := e.length_squared()
+			if out < s.r * s.r:
+				k.dead = true
+			elif out < 90000.0:
+				k.vel += e / sqrt(out) * minf(900000.0 / out, 260.0) * dt
+		rocks = rocks.filter(func(k: Rock) -> bool: return not k.dead)
+	_fall = _fall.lerp(want, 1.0 - exp(-dt * 5.0))
 
 # ---- raiders ----
 
@@ -1166,7 +1275,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3][mini(level, 5) - 1] as float) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3, 1.2][mini(level, 6) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()

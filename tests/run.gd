@@ -492,7 +492,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 5: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 5: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 6: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -660,6 +660,57 @@ func test_fuel_blows_a_machine_apart() -> bool:
 		s._blow_up(s.pickups[0])
 		run(s, Sim.Controls.new(), 1.2)
 		ok(s.rocks.all(func(r): return r.loose), "every part flies off")
+	return true
+
+func star_sim(off: float) -> Sim:
+	var s := empty()
+	s._star_in = 1e9
+	s.level = 6
+	var k := Sim.Star.new()
+	k.pos = Vector3(off, 0, -700)
+	k.axis = Vector3.UP
+	s.stars.append(k)
+	return s
+
+## Too close falls in, close is thrown on for free, far away feels nothing.
+func test_dead_star_pulls_and_throws() -> bool:
+	for off: float in [0.0, 30.0, 50.0]:
+		var s := star_sim(off)
+		run(s, Sim.Controls.new(), 7.0)
+		ok(s.state == Sim.LOST and s.lost_to == "PULLED INTO A DEAD STAR", "%.0f beside it falls in" % off)
+	for off: float in [125.0, 150.0]:
+		var s := star_sim(off)
+		var fastest := 0.0
+		var used := 0.0
+		for i in 600:
+			var before := s.fuel
+			s.step(1.0 / 60.0, Sim.Controls.new())
+			fastest = maxf(fastest, s.speed)
+			if s.surge > 0.0:
+				used += before - s.fuel
+		ok(s.state == Sim.FLYING and s.swings == 1, "%.0f beside it swings past, once (%d)" % [off, s.swings])
+		ok(fastest > 290.0 and used < 0.1, "fast, and for free (%.0f, %.1f)" % [fastest, used])
+		ok(s.pos.x > 15.0, "its way bends towards the star (%.0f)" % s.pos.x)
+		ok(s.speed < 170.0, "then the speed is normal again (%.0f)" % s.speed)
+	var s := star_sim(900.0)
+	run(s, Sim.Controls.new(), 8.0)
+	ok(s.swings == 0 and absf(s.pos.x) < 0.1, "a far one does nothing")
+	# Whoever aims right at it can still turn away in time.
+	s = star_sim(0.0)
+	var c := Sim.Controls.new()
+	run(s, c, 1.8)
+	c.stick = Vector2(1, 0)
+	run(s, c, 0.7)
+	c.stick = Vector2.ZERO
+	run(s, c, 4.0)
+	ok(s.state == Sim.FLYING, "there is time to steer clear")
+	return true
+
+func test_dead_star_swallows_rocks() -> bool:
+	var s := star_sim(0.0)
+	var r := rock(s, Vector3(90, 0, -700))
+	run(s, Sim.Controls.new(), 2.5)
+	ok(not s.rocks.has(r), "a rock near it falls in")
 	return true
 
 ## Shots only spark on steel.

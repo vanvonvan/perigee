@@ -38,6 +38,7 @@ var _muzzle_left := 0.0
 var _blasts: Array[Blast] = []
 var _pickups: Array[Node3D] = []
 var _raiders: Array[Node3D] = []
+var _stars: Array[MeshInstance3D] = []
 var _raider_mat: ShaderMaterial
 var _slugs := MultiMesh.new()
 var _waves: Array[MeshInstance3D] = []
@@ -436,6 +437,9 @@ func show_events(s: Sim) -> void:
 				shake = maxf(shake, 0.10)
 			"chip":
 				_blast(e.pos, 0.9, Vector3.ZERO, HEAT)
+			"swing":
+				flash = maxf(flash, 0.35 + 0.3 * e.close)
+				shake = maxf(shake, 0.6)
 			"raider_down":
 				_blast(e.pos, 10.0, e.vel * 0.5, HEAT)
 				for i in 4:
@@ -517,6 +521,7 @@ func step(s: Sim, dt: float, real: float) -> void:
 		b.step(dt)
 	_show_ship(s, dt)
 	_show_camera(s, dt, real)
+	_show_stars(s)
 	_planet_mat.set_shader_parameter("turned", _clock * 0.004)
 	if arriving >= 0.0:
 		_show_arrival(s, real)
@@ -652,6 +657,26 @@ func _show_waves(s: Sim) -> void:
 			_waves[i].position = w.pos
 			_waves[i].scale = Vector3.ONE * maxf(0.1, w.r)
 			(_waves[i].material_override as ShaderMaterial).set_shader_parameter("power", pow(maxf(0.0, 1.0 - w.r / Sim.WAVE_R), 0.8) * 1.6 + 0.16 * (1.0 - w.r / Sim.PUSH_R))
+
+func _show_stars(s: Sim) -> void:
+	while _stars.size() < s.stars.size():
+		var q := QuadMesh.new()
+		q.size = Vector2.ONE * 12.0      # as WIDE in the shader
+		_stars.append(_mesh(q, _shader("star"), self))
+	for i in _stars.size():
+		var n := _stars[i]
+		n.visible = i < s.stars.size() and arriving < CUT
+		if not n.visible:
+			continue
+		var k := s.stars[i]
+		n.transform = Transform3D(camera.basis.scaled(Vector3.ONE * k.r), k.pos)
+		var a := camera.basis.inverse() * k.axis
+		var m := n.material_override as ShaderMaterial
+		m.set_shader_parameter("roll", atan2(a.x, a.y))
+		m.set_shader_parameter("tilt", a.z)
+		m.set_shader_parameter("there", smoothstep(0.0, 1.2, k.age))
+	if not s.over():
+		shake = maxf(shake, s.near_star * 0.42)
 
 func _show_raiders(s: Sim) -> void:
 	while _raiders.size() < s.raiders.size():

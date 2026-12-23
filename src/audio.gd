@@ -8,6 +8,7 @@ var _space: Array[AudioStreamPlayer3D] = []
 var _engine := AudioStreamPlayer.new()
 var _rush := AudioStreamPlayer.new()
 var _music := AudioStreamPlayer.new()
+var _well := AudioStreamPlayer.new()      # a dead star close by
 var _alarm_in := 0.0
 var _shots := 0
 var _echo := AudioEffectReverb.new()
@@ -15,9 +16,9 @@ var _rib := 0
 var _entry := 0.0            # seconds left of diving into a planet's air
 
 func _ready() -> void:
-	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "enemy_shot", "flyby", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "enemy_shot", "flyby", "well", "swing", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
 		_s[f] = load("res://assets/sounds/%s.wav" % f)
-	for f in ["engine", "rush", "music"]:
+	for f in ["engine", "rush", "music", "well"]:
 		var w: AudioStreamWAV = _s[f]
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		w.loop_begin = 0
@@ -45,7 +46,7 @@ func _ready() -> void:
 		p.panning_strength = 1.6
 		add_child(p)
 		_space.append(p)
-	for k: Array in [[_engine, "engine"], [_rush, "rush"], [_music, "music"]]:
+	for k: Array in [[_engine, "engine"], [_rush, "rush"], [_music, "music"], [_well, "well"]]:
 		k[0].stream = _s[k[1]]
 		k[0].volume_linear = 0.0
 		add_child(k[0])
@@ -82,6 +83,8 @@ func show_events(s: Sim) -> void:
 				play_at("enemy_shot", e.pos, 1.5, randf_range(0.92, 1.08))
 			"flyby":
 				play_at("flyby", s.pos + s.basis().x * signf(e.side) * 24.0, 1.4, randf_range(0.92, 1.08))
+			"swing":
+				play("swing", 0.7 + 0.3 * e.close)
 			"raider_down":
 				play_at("boom_big", e.pos, 1.9, randf_range(1.05, 1.2))
 			"spark":
@@ -140,6 +143,8 @@ func step(s: Sim, dt: float, active: bool) -> void:
 	_entry = maxf(0.0, _entry - dt)
 	_ease(_rush, (0.10 + 0.42 * rush) if flying else (0.75 if _entry > 0.0 else 0.0), dt)
 	_rush.pitch_scale = 0.9 + 0.35 * rush
+	_ease(_well, 0.75 * s.near_star if flying else 0.0, dt)
+	_well.pitch_scale = 0.8 + 0.5 * s.near_star
 	_ease(_music, 0.0 if not active else (0.12 if s.over() or dry else 0.42), dt * 0.6)
 	if flying and (s.fuel < 25.0 or dry):
 		_alarm_in -= dt

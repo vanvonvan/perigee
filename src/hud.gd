@@ -56,6 +56,8 @@ func show_events() -> void:
 				if e.points > 0:
 					_mark = 1.0
 					_pop(e.pos, "+%d" % e.points, PALE, 20 if e.r < 10.0 else 30)
+			"swing":
+				_say("SWING! +%d" % e.points, CYAN, 1.6)
 			"raider_down":
 				if e.points > 0:
 					_mark = 1.0
@@ -121,6 +123,7 @@ func _draw() -> void:
 	if screen == "play" or screen == "paused":
 		_draw_cans()
 		_draw_raiders()
+		_draw_stars()
 		_draw_pops()
 		_draw_goal()
 		_draw_gauges()
@@ -190,6 +193,21 @@ func _draw_raiders() -> void:
 		for y: float in [-1.0, 1.0]:
 			draw_polyline(PackedVector2Array([at + Vector2(-k, y * k * 0.35), at + Vector2(-k * 0.6, y * k * 0.7), at + Vector2(k * 0.6, y * k * 0.7), at + Vector2(k, y * k * 0.35)]), Color(tint, 0.55 + 0.45 * r.charge), 2.0 + 1.5 * r.charge, true)
 
+## A ring round each dead star: pass inside it, and it throws you on.
+func _draw_stars() -> void:
+	for k in sim.stars:
+		if k.used or camera.is_position_behind(k.pos):
+			continue
+		var far := k.pos.distance_to(sim.pos)
+		var at := camera.unproject_position(k.pos)
+		var r := camera.unproject_position(k.pos + camera.global_basis.x * Sim.SWING_R).distance_to(at)
+		var a := smoothstep(1900.0, 1300.0, far) * smoothstep(120.0, 260.0, far)
+		for i in 24:
+			var from := TAU * i / 24.0 + _t * 0.25
+			draw_arc(at, r, from, from + TAU / 48.0, 5, Color(CYAN, 0.75 * a), 2.0, true)
+		if far < 1100.0:
+			_text(at - Vector2(0, r + 14.0), "SWING", 20, Color(CYAN, a), 0)
+
 func _draw_goal() -> void:
 	if sim.inside:
 		_text(Vector2(size.x * 0.5, 62), "EXIT  %d MI" % maxi(0, int((Station.LONG - sim.station.along(sim.pos)) / Sim.UNITS_PER_MILE)), 30, CYAN, 0)
@@ -239,7 +257,7 @@ func _draw_gauges() -> void:
 	var mid := size.x * 0.5
 	var y := size.y - 62.0
 	var low := sim.fuel < 25.0
-	var fuel_tint := GOLD
+	var fuel_tint := GOLD if sim.surge <= 0.0 else CYAN
 	if low and fmod(_t, 0.4) < 0.2:
 		fuel_tint = RED
 	_bar(Vector2(mid - w - 14, y), w, _fuel_shown / 100.0, sim.fuel / 100.0, fuel_tint, "FUEL", true)
@@ -294,6 +312,11 @@ func _draw_radar(c: Vector2, r: float) -> void:
 		var d := inv * (k.pos - sim.pos)
 		if d.length() < 520.0:
 			_blip(c, r, flat, d / 520.0, Color(0.5, 0.6, 1.0, 0.55).lerp(RED, clampf(k.heat * 3.0, 0, 1)), 2.0 + k.heat * 3.0, 0)
+	for k in sim.stars:
+		var d := inv * (k.pos - sim.pos) / 1100.0
+		if d.length() < 1.0:
+			_blip(c, r, flat, d, Color(1.0, 0.55, 0.25), 9.0, 0)
+			_blip(c, r, flat, d, Color.BLACK, 6.0, 0)
 	for k in sim.raiders:
 		_blip(c, r, flat, (inv * (k.pos - sim.pos) / 900.0).limit_length(1.0), RED, 7.0, 3)
 	for p in sim.pickups:

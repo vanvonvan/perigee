@@ -273,7 +273,29 @@ def flyby():
     return env(drive(out, 1.5), lambda t: min(1, (sec - t) / 0.1))
 
 
+def well():
+    """The deep, uneasy drone of a dead star."""
+    r = random.Random(61)
+    c = n(4.4)
+    hum = [0.8 * math.sin(TAU * 41 * i / RATE) + 0.7 * math.sin(TAU * 43.5 * i / RATE) + 0.45 * math.sin(TAU * 61.5 * i / RATE + math.sin(TAU * 1.5 * i / RATE)) + 0.25 * saw(TAU * 82.5 * i / RATE) for i in range(c)]
+    return loop(drive(add(low(hum, 320), gain(low(noise(r, c), 90), 2.5)), 1.3), 0.4)
+
+
+def swing():
+    """Thrown on: a rising sweep that opens into a chord."""
+    r = random.Random(62)
+    sec = 1.7
+    c = n(sec)
+    up = env(low(sweep(c, lambda t: 70 + 420 * min(1, t / 0.5) ** 2, saw), lambda t: 300 + 3200 * min(1, t / 0.5)), lambda t: min(1, t / 0.05) * math.exp(-max(0, t - 0.45) * 5))
+    air = env(high(low(noise(r, c), 5200), 500), lambda t: math.exp(-((t - 0.45) / 0.22) ** 2))
+    ring = [0.0] * c
+    for f in (220, 329.63, 440, 659.25):
+        ring = add(ring, env(sweep(c, lambda t: f), lambda t: 0 if t < 0.4 else math.exp(-(t - 0.4) * 3.2)))
+    return env(drive(add(gain(up, 0.7), gain(air, 0.8), gain(ring, 0.28)), 1.3), lambda t: min(1, (sec - t) / 0.2))
+
+
 JOBS = {
+    "well": well, "swing": swing,
     "enemy_shot": enemy_shot, "flyby": flyby,
     "shot1": lambda: shot(1), "shot2": lambda: shot(2), "shot3": lambda: shot(3),
     "boom_small1": lambda: boom(1, 0.0), "boom_small2": lambda: boom(2, 0.08),
