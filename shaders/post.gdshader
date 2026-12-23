@@ -38,6 +38,9 @@ void fragment() {
 	float r2 = dot(d, d);
 	vec2 o = d * r2 * split;
 	vec3 c = vec3(texture(screen, SCREEN_UV - o).r, texture(screen, SCREEN_UV).g, texture(screen, SCREEN_UV + o).b);
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	c = pow(max(c, vec3(0.0)), vec3(0.72));       // OpenGL loses the dark tones
+#endif
 	c *= 1.0 - r2 * (0.55 + dim * 1.6);
 	c *= 1.0 - dim * 0.25;
 	float side = 1.0 + hurt_side * d.x * 2.4;

@@ -81,6 +81,7 @@ func _ready() -> void:
 		view.orbit = deg_to_rad(float(_args.get("orbit", "0")))
 		view.zoom = float(_args.get("zoom", "1"))
 		_stage(str(_args.get("stage", "")))
+		hud.bare = str(_args.get("bare", "no"))
 		if _args.has("menu"):
 			screen = "paused" if not _args.has("title") else "title"
 			menu.open(str(_args.menu))
@@ -733,7 +734,7 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 			if steered > 0.9:
 				_learned()
 		1:
-			hud.prompt = "HOLD %s TO SHOOT" % keys.say("shoot", hud.pad)
+			hud.prompt = ("HOLD %s TO SHOOT" % keys.say("shoot", hud.pad)).replace("LEFT BUTTON", "THE LEFT BUTTON").replace("RIGHT BUTTON", "THE RIGHT BUTTON")
 			if sim.kills > 0:
 				_learned()
 		2:
@@ -745,7 +746,7 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 			if hud._banner == "FUEL" or lesson_age > 16.0:
 				_learned()
 		4:
-			hud.prompt = "HOLD %s TO FLY FASTER. IT BURNS MORE FUEL" % keys.say("boost", hud.pad)
+			hud.prompt = ("HOLD %s TO FLY FASTER. IT BURNS MORE FUEL" % keys.say("boost", hud.pad)).replace("LEFT BUTTON", "THE LEFT BUTTON").replace("RIGHT BUTTON", "THE RIGHT BUTTON")
 			if sim.speed > Sim.CRUISE + 90.0 or lesson_age > 9.0:
 				_learned()
 

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Perigee
+Comment=Fly a spaceship that can't stop to seven planets
+Exec=perigee
+Icon=perigee
+Categories=Game;ArcadeGame;
+Terminal=false

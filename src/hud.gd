@@ -25,6 +25,7 @@ var all_reached := false     # with this flight, for the first time
 var trail: Array[Dictionary] = []
 var prompt := ""
 var pad := false
+var bare := "no"             # for art: "" draws nothing, "name" only the name
 
 var _bold: Font = preload("res://assets/fonts/ChakraPetch-SemiBold.ttf")
 var _plain: Font = preload("res://assets/fonts/ChakraPetch-Medium.ttf")
@@ -124,6 +125,10 @@ func _text(at: Vector2, words: String, size_: int, tint: Color, align := 0, font
 	draw_string(f, p, words, HORIZONTAL_ALIGNMENT_LEFT, -1, size_, tint)
 
 func _draw() -> void:
+	if bare != "no":
+		if bare == "name":
+			_text(size * Vector2(0.775, 0.5) + Vector2(0, 62.0), "PERIGEE", 250, PALE, 0)
+		return
 	if sim == null:
 		return
 	if screen == "play" or screen == "paused":
@@ -385,6 +390,10 @@ func _draw_words() -> void:
 		draw_rect(Rect2(mid - w * 0.5 - 24, size.y * 0.12 - 32, w + 48, 46), Color(0.02, 0.05, 0.11, 0.7))
 		_text(Vector2(mid, size.y * 0.12), prompt, 28, PALE, 0)
 
+func _card(b: Rect2, a: float) -> void:
+	draw_rect(b, Color(0.01, 0.03, 0.07, 0.72 * a))
+	draw_rect(b, Color(CYAN, 0.22 * a), false, 1.5)
+
 func _shade(a: float) -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.005, 0.01, 0.03, a))
 
@@ -447,9 +456,11 @@ func _draw_end() -> void:
 	if end_age < end_wait():
 		return
 	var a := clampf((end_age - end_wait()) * 2.0, 0.0, 1.0)
-	_shade((0.25 if won else 0.5) * a)
 	if won:
-		mid.x = size.x * 0.80      # beside the ship, not over it
+		mid.x = size.x * 0.80      # beside the ship, not over it; a card, so the sun stays bright
+		_card(Rect2(mid.x - 285.0, mid.y - 260.0, 570.0, 470.0), a)
+	else:
+		_shade(0.5 * a)
 	_text(Vector2(mid.x, mid.y - 130), Worlds.title(sim.level) if won else sim.lost_to, 84, Color(GREEN if won else RED, a), 0)
 	var endless := sim.level == Sim.ENDLESS
 	if endless:
@@ -463,20 +474,13 @@ func _draw_end() -> void:
 	_text(Vector2(mid.x, mid.y + 92), "%d destroyed      %d close %s      %d %s" % [sim.kills, sim.nears, "call" if sim.nears == 1 else "calls", sim.hits, "hit" if sim.hits == 1 else "hits"], 24, Color(CYAN, a), 0, _plain)
 	if all_reached:
 		_text(Vector2(mid.x, mid.y - 210), "YOU HAVE REACHED EVERY PLANET", 34, Color(GOLD, a), 0)
-	_draw_trail(Vector2(size.x * (0.22 if won else 0.17), size.y * (0.66 if won else 0.5)), minf(size.x * 0.15, size.y * 0.30), a)
+	_draw_trail(Vector2(size.x * 0.165, size.y * 0.70), minf(size.x * 0.13, size.y * 0.27), a)
 	_text(Vector2(mid.x, mid.y + 170), "CLICK TO FLY AGAIN" if flight == shown_flight else "CLICK FOR THE ENDLESS FLIGHT" if flight == Sim.ENDLESS else "CLICK FOR THE NEXT PLANET", 34, Color(GOLD, a * (0.7 + 0.3 * sin(_t * 4.0))), 0)
 
 ## The way flown, in 3D, turning slowly. It draws itself from start to end.
 func _draw_trail(c: Vector2, r: float, a: float) -> void:
 	if trail.size() < 8:
 		return
-	var low: Vector3 = trail[0].at
-	var high := low
-	for t in trail:
-		low = low.min(t.at)
-		high = high.max(t.at)
-	var mid := (low + high) * 0.5
-	var k := r / maxf(60.0, (high - low).length() * 0.5)
 	# Along its length first, then turned: the way always fills the picture.
 	var along: Vector3 = (trail[-1].at - trail[0].at).normalized()
 	if along.length() < 0.5:
@@ -484,10 +488,19 @@ func _draw_trail(c: Vector2, r: float, a: float) -> void:
 	var side := along.cross(Vector3.UP if absf(along.y) < 0.9 else Vector3.RIGHT).normalized()
 	var flat := Basis(along, side.cross(along), side)
 	var look := Basis(Vector3.RIGHT, 0.45) * Basis(Vector3.UP, 0.6 * sin((end_age - end_wait()) * 0.35))
-	# Sideways moves are small on a long way: show them larger.
-	var wide := 3.0
+	var low := Vector3.INF
+	var high := -Vector3.INF
+	for t in trail:
+		var q: Vector3 = flat.inverse() * t.at
+		low = low.min(q)
+		high = high.max(q)
+	var mid := (low + high) * 0.5
+	var half := (high - low) * 0.5
+	var k := r / maxf(60.0, half.length())
+	# Sideways moves are small on a long way: show them larger, but inside the card.
+	var wide := clampf(0.45 * half.length() / maxf(1.0, maxf(half.y, half.z)), 1.0, 8.0)
 	var put := func(p: Vector3) -> Vector2:
-		var q := flat.inverse() * (p - mid)
+		var q := flat.inverse() * p - mid
 		q = look * Vector3(q.x, q.y * wide, q.z * wide)
 		return c + Vector2(q.x, -q.y) * k
 	var shown := int(trail.size() * clampf((end_age - end_wait() - 0.2) / 2.2, 0.0, 1.0))
@@ -499,9 +512,7 @@ func _draw_trail(c: Vector2, r: float, a: float) -> void:
 		var fast := clampf((trail[i].speed - Sim.CRUISE) / (Sim.SURGE - Sim.CRUISE), 0.0, 1.0)
 		points.append(put.call(trail[i].at))
 		tints.append(Color(CYAN.lerp(GOLD, fast), a))
-	var card := Rect2(c - Vector2(r * 1.12, r * 0.62), Vector2(r * 2.24, r * 1.24 + 86.0))
-	draw_rect(card, Color(0.01, 0.03, 0.07, 0.72 * a))
-	draw_rect(card, Color(CYAN, 0.22 * a), false, 1.5)
+	_card(Rect2(c - Vector2(r * 1.12, r * 0.68), Vector2(r * 2.24, r * 1.30 + 86.0)), a)
 	draw_polyline_colors(points, tints, 2.5, true)
 	draw_circle(points[0], 5.0, Color(PALE, a), true, -1.0, true)
 	for i in shown:
