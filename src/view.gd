@@ -37,6 +37,9 @@ var _muzzle: MeshInstance3D
 var _muzzle_left := 0.0
 var _blasts: Array[Blast] = []
 var _pickups: Array[Node3D] = []
+var _raiders: Array[Node3D] = []
+var _raider_mat: ShaderMaterial
+var _slugs := MultiMesh.new()
 var _waves: Array[MeshInstance3D] = []
 var _later: Array[Dictionary] = []      # explosions still to come
 var flash := 0.0
@@ -111,6 +114,20 @@ func _ready() -> void:
 	_bolts.instance_count = 64
 	_bolts.visible_instance_count = 0
 	_place(_bolts, _shader("bolt"))
+	_slugs.transform_format = MultiMesh.TRANSFORM_3D
+	var slug := SphereMesh.new()
+	slug.radius = 1.7
+	slug.height = 3.4
+	slug.radial_segments = 16
+	slug.rings = 8
+	_slugs.mesh = slug
+	_slugs.instance_count = 64
+	_slugs.visible_instance_count = 0
+	_place(_slugs, _shader("slug"))
+	_raider_mat = _shader("ship")
+	_raider_mat.set_shader_parameter("trim", Color(1.0, 0.16, 0.06))
+	_raider_mat.set_shader_parameter("heat", 1.0)
+	_raider_mat.set_shader_parameter("power", 1.6)
 	var shard := Shapes.rock(99, 8)
 	var stone := _edges(Color(0.055, 0.05, 0.055), Color(1.0, 0.42, 0.10), 0.03, 0.5)
 	stone.set_shader_parameter("cooling", true)
@@ -419,6 +436,13 @@ func show_events(s: Sim) -> void:
 				shake = maxf(shake, 0.10)
 			"chip":
 				_blast(e.pos, 0.9, Vector3.ZERO, HEAT)
+			"raider_down":
+				_blast(e.pos, 10.0, e.vel * 0.5, HEAT)
+				for i in 4:
+					_later.append({in_ = 0.06 + i * 0.09, pos = e.pos + e.vel * 0.05 * i + Vector3(randfn(0, 5), randfn(0, 5), randfn(0, 5)), r = randf_range(3.0, 5.5), vel = e.vel * 0.6})
+				shake = maxf(shake, clampf(90.0 / maxf(60.0, e.pos.distance_to(s.pos)), 0.1, 0.9))
+			"flyby":
+				shake = maxf(shake, 0.35)
 			"spark":
 				_blast(e.pos, 1.2, Vector3.ZERO, Color(1.0, 0.85, 0.55))
 			"boom":
@@ -480,6 +504,7 @@ func step(s: Sim, dt: float, real: float) -> void:
 	_show_rocks(s)
 	_show_pickups(s)
 	_show_bolts(s)
+	_show_raiders(s)
 	flash = maxf(0.0, flash - real * 2.6)
 	for i in range(_later.size() - 1, -1, -1):
 		var l := _later[i]
@@ -627,6 +652,45 @@ func _show_waves(s: Sim) -> void:
 			_waves[i].position = w.pos
 			_waves[i].scale = Vector3.ONE * maxf(0.1, w.r)
 			(_waves[i].material_override as ShaderMaterial).set_shader_parameter("power", pow(maxf(0.0, 1.0 - w.r / Sim.WAVE_R), 0.8) * 1.6 + 0.16 * (1.0 - w.r / Sim.PUSH_R))
+
+func _show_raiders(s: Sim) -> void:
+	while _raiders.size() < s.raiders.size():
+		var n := Node3D.new()
+		add_child(n)
+		_mesh(Shapes.raider(), _raider_mat, n)
+		var flame := _shader("flame")
+		flame.set_shader_parameter("color", Color(1.0, 0.28, 0.08))
+		for side: float in [-1.0, 1.0]:
+			var f := _mesh(Shapes.cone(), flame, n)
+			f.position = Vector3(side * 0.42, 0, 2.45)
+			f.scale = Vector3(0.26, 0.24, 5.0)
+		var g := _shader("glow")
+		g.set_shader_parameter("color", Color(1.0, 0.35, 0.10))
+		_mesh(QuadMesh.new(), g, n).position = Vector3(0, 0, -3.4)
+		_raiders.append(n)
+	for i in _raiders.size():
+		var n := _raiders[i]
+		n.visible = i < s.raiders.size() and arriving < CUT
+		if not n.visible:
+			continue
+		var r := s.raiders[i]
+		# Leans into its curve, and rolls a little on the way past.
+		var way := r.vel.normalized()
+		var up := (camera.basis.y + r.bend * 0.10).normalized()
+		var b := Basis.looking_at(way, up if absf(way.dot(up)) < 0.98 else camera.basis.x) * Basis(Vector3.BACK, sin(r.age * 0.9 + r.id) * 0.35)
+		n.transform = Transform3D(b.scaled(Vector3.ONE * 4.6 * smoothstep(0.0, 0.3, r.age)), r.pos)
+		var glow := n.get_child(3) as MeshInstance3D
+		var c := maxf(r.charge, 1.0 if r.left > 0 else 0.0)
+		glow.visible = c > 0.0
+		glow.scale = Vector3.ONE * (1.0 + 5.0 * c + randf_range(0.0, 0.8))
+	var n := mini(s.slugs.size(), 64)
+	for i in n:
+		var k := s.slugs[i]
+		var t := Transform3D(Basis.looking_at(k.vel, Vector3.UP if absf(k.vel.normalized().y) < 0.99 else Vector3.RIGHT), k.pos)
+		# Thinner close by, or one passing the camera would fill the picture.
+		var near := clampf(k.pos.distance_to(camera.position) / 160.0, 0.12, 1.0)
+		_slugs.set_instance_transform(i, t.scaled_local(Vector3(near, near, 1.0 + 3.0 * near)))
+	_slugs.visible_instance_count = n if arriving < CUT else 0
 
 func _show_bolts(s: Sim) -> void:
 	var n := mini(s.bolts.size(), 64)

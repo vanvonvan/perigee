@@ -34,6 +34,9 @@ const GUIDE := 2.0            # how strongly the tunnel turns the nose along its
 const TUNNEL := 195.0         # the station carries the ship along, faster and for free
 const MAX_PITCH := 1.35
 const SPLITS := 6.5           # on Bronte, rocks at least this big break into three
+const RAIDER_R := 9.0         # raiders: they fly past and shoot, and never turn back
+const SLUG_SPEED := 380.0
+const CHARGE := 0.55          # their guns glow this long before a burst
 const JOLT := 190.0            # how fast a fuel blast throws a sphere of steel, right beside it
 const UNITS_PER_MILE := 10.0
 
@@ -81,6 +84,25 @@ class Wave:
 	var burnt_out := false
 	var felt := false        # has it passed the ship?
 	var thrown := {}         # the steel it has passed
+
+class Raider:
+	var pos: Vector3
+	var vel: Vector3
+	var bend: Vector3        # its line curves a little, always the same way
+	var hp := 5
+	var id: int
+	var age := 0.0
+	var flash := 0.0
+	var wait := 0.4          # until the next burst
+	var charge := 0.0        # 0..1, the glow before it
+	var left := 0            # shots left in this burst
+	var from_behind := false
+	var passed := false
+
+class Slug:
+	var pos: Vector3
+	var vel: Vector3
+	var life := 3.0
 
 class Bolt:
 	var pos: Vector3
@@ -133,6 +155,11 @@ var rocks: Array[Rock] = []
 var pickups: Array[Pickup] = []
 var bolts: Array[Bolt] = []
 var waves: Array[Wave] = []
+var raiders: Array[Raider] = []
+var slugs: Array[Slug] = []
+var raids := 0
+var raiders_down := 0
+var _raid_in := 4.0
 var events: Array[Dictionary] = []
 
 var _next_id := 0
@@ -204,6 +231,7 @@ func step(dt: float, c: Controls) -> void:
 	_move_bolts(dt)
 	_move_waves(dt)
 	_move_rocks(dt)
+	_move_raiders(dt)
 	_take_pickups(dt)
 	_spawn(dt)
 	_measure()
@@ -219,6 +247,11 @@ func _step_after(dt: float) -> void:
 	for r in rocks:
 		r.pos += r.vel * dt
 		r.heat = 0.0
+	for r in raiders:
+		r.pos += r.vel * dt
+		r.charge = 0.0
+	for k in slugs:
+		k.pos += k.vel * dt
 	_move_bolts(dt)
 	_move_waves(dt)
 
@@ -309,6 +342,16 @@ func _assist(from: Vector3, dir: Vector3) -> Vector3:
 			if worth > best:
 				best = worth
 				out = lead
+	for r in raiders:
+		var d := r.pos - from
+		var dist := d.length()
+		var lead := (d + r.vel * (dist / BOLT_SPEED)).normalized()
+		var room := 0.045 + RAIDER_R / maxf(dist, 1.0)
+		if dist < 800.0 and lead.dot(dir) > 0.9 and lead.angle_to(dir) < room:
+			var worth := 1.6 - lead.angle_to(dir) / room
+			if worth > best:
+				best = worth
+				out = lead
 	if inside:
 		for g in station.gates:
 			var d := station.gate_spot(g) - from
@@ -332,6 +375,9 @@ func _move_bolts(dt: float) -> void:
 			if (d - move * k).length_squared() < reach * reach and k < hit_at:
 				hit = r
 				hit_at = k
+		if _bolt_hits_raider(b.pos, move, hit_at):
+			bolts.remove_at(i)
+			continue
 		if inside and _bolt_hits_station(b.pos, move):
 			bolts.remove_at(i)
 			continue
@@ -420,6 +466,9 @@ func _move_waves(dt: float) -> void:
 				if r.kind != STEEL and r.pos.distance_to(w.pos) < w.r + r.r:
 					w.rocks += 1
 					_destroy(r, false)
+			for r: Raider in raiders.duplicate():
+				if r.pos.distance_to(w.pos) < w.r + RAIDER_R:
+					_down(r, true)
 			if station:
 				for g in station.gates:
 					if g.kind == Station.DOOR and not g.open and station.gate_spot(g).distance_to(w.pos) < w.r:
@@ -766,15 +815,16 @@ func _bounce(n: Vector3, deep: float) -> void:
 	if safe <= 0.0 and calm <= 0.0:
 		_hurt(22.0, -n, false)
 
-func _hurt(harm: float, way: Vector3, graze: bool) -> void:
+func _hurt(harm: float, way: Vector3, graze: bool, why := "SHIP DESTROYED") -> void:
 	hull = maxf(0.0, hull - harm)
 	hits += 1
-	tunnel_hits += 1
+	if station:
+		tunnel_hits += 1
 	safe = 0.9
 	chain = chain * 0.5 if graze else 0.0
-	events.append({t = "hit", pos = pos + way * SHIP_R, harm = harm, graze = graze, side = basis().x.dot(way)})
+	events.append({t = "hit", pos = pos + way * SHIP_R, harm = harm, graze = graze, side = basis().x.dot(way), shot = why == "SHOT DOWN"})
 	if hull <= 0.0:
-		_lose("SHIP DESTROYED")
+		_lose(why)
 
 func _cross_gates(was: float, now: float, q0: Vector2, q1: Vector2) -> void:
 	for g in station.gates:
@@ -872,13 +922,17 @@ func _spawn(dt: float) -> void:
 		_swarm_in -= dt * speed
 		if _swarm_in <= 0.0:
 			_lay_swarm()
+	if level == 4:
+		_raid_in -= dt
+		if _raid_in <= 0.0:
+			_raid()
 	_steel_in -= dt * speed
 	if _steel_in <= 0.0:
 		_lay_steel()
 	# Rocks thrown at the ship: these stop it from flying straight.
 	_threat_in -= dt
 	if _threat_in <= 0.0:
-		_threat_in = lerpf(1.35, 0.5, p) * (0.7 if level == 3 else 1.0) * rng.randf_range(0.8, 1.2)
+		_threat_in = lerpf(1.35, 0.5, p) * ([1.0, 1.0, 0.7, 1.15][mini(level, 4) - 1] as float) * rng.randf_range(0.8, 1.2)
 		var pace := rng.randf_range(50.0, 110.0)
 		var big := rng.randf_range(3.5, 8.0)
 		var far := first_seen(big, speed + pace * 0.5)
@@ -928,6 +982,169 @@ func _lay_swarm() -> void:
 		_add_rock(at + off, drift + _in_ball(3.0), big)
 	_add_pickup(at, FUEL)
 
+# ---- raiders ----
+
+## One to three raiders fly past. Their line is set here, once: beside where the
+## ship will be, from ahead, across the way or from behind. They never follow.
+func _raid() -> void:
+	_raid_in = lerpf(4.6, 2.5, progress()) * rng.randf_range(0.85, 1.15)
+	raids += 1
+	var kind := (raids - 1) % 3 if raids <= 3 else rng.randi() % 3
+	var b := basis()
+	var a := rng.randf_range(0.0, TAU)
+	var side := b.x * cos(a) + b.y * sin(a)
+	var soon := 4.4
+	var vel := forward() * -95.0
+	var meet := pos + velocity() * soon + side * rng.randf_range(34.0, 58.0)
+	if kind == 1:
+		# Crosses well ahead of the ship, so that it can be led and shot.
+		vel = side * 150.0 + forward() * 60.0
+		meet = pos + velocity() * soon + forward() * 170.0 + _in_ball(30.0)
+	elif kind == 2:
+		side = b.x * signf(cos(a)) + b.y * 0.45
+		soon = 3.6
+		vel = velocity() + forward() * 130.0
+		meet = pos + velocity() * soon + side * rng.randf_range(34.0, 46.0)
+	var bend := side.cross(vel.normalized()) * rng.randf_range(-9.0, 9.0)
+	var count := 1 if raids <= 3 else 1 + rng.randi() % (2 if progress() < 0.45 else 3)
+	var beside := vel.normalized().cross(side).normalized()
+	for i in count:
+		var r := Raider.new()
+		_next_id += 1
+		r.id = _next_id
+		r.bend = bend
+		r.vel = vel - bend * soon
+		r.pos = meet - vel * soon + bend * soon * soon * 0.5 + beside * (i - (count - 1) * 0.5) * 34.0 - vel.normalized() * absf(i - (count - 1) * 0.5) * 22.0
+		r.from_behind = kind == 2
+		r.wait = 0.5 + i * 0.35
+		raiders.append(r)
+
+func _move_raiders(dt: float) -> void:
+	for i in range(raiders.size() - 1, -1, -1):
+		var r := raiders[i]
+		r.age += dt
+		r.flash = maxf(0.0, r.flash - dt * 7.0)
+		r.vel += r.bend * dt
+		r.pos += r.vel * dt
+		var d := r.pos - pos
+		var far := d.length()
+		var rel := r.vel - velocity()
+		if d.dot(rel) > 0.0 and not r.passed and r.age > 0.5:
+			r.passed = true
+			if far < 220.0:
+				events.append({t = "flyby", pos = r.pos, side = basis().x.dot(d.normalized())})
+		if r.age > 3.0 and far > 1300.0 or r.passed and d.dot(forward()) < 0.0 and far > 260.0:
+			raiders.remove_at(i)
+			continue
+		if far < RAIDER_R + SHIP_R and safe <= 0.0 and calm <= 0.0:
+			_down(r, false)
+			_hurt(40.0, d.normalized(), false, "HIT A RAIDER")
+			if over():
+				return
+			continue
+		if _raider_hits_rock(r):
+			continue
+		_raider_shoots(r, d, far, dt)
+	for i in range(slugs.size() - 1, -1, -1):
+		var k := slugs[i]
+		k.life -= dt
+		var from := k.pos - pos
+		k.pos += k.vel * dt
+		if k.life <= 0.0 or _slug_hits_rock(k):
+			slugs.remove_at(i)
+			continue
+		# Both move: where were they closest during this step?
+		var move := (k.vel - velocity()) * dt
+		var at := clampf(-from.dot(move) / maxf(move.length_squared(), 0.001), 0.0, 1.0)
+		if (from + move * at).length() < SHIP_R + 1.6 and safe <= 0.0 and calm <= 0.0:
+			slugs.remove_at(i)
+			_hurt(16.0, -k.vel.normalized(), true, "SHOT DOWN")
+			if over():
+				return
+
+## Only from in front, where the player can see it coming, and not from so
+## close that there is no time to swerve.
+func _raider_shoots(r: Raider, d: Vector3, far: float, dt: float) -> void:
+	var sees := d.normalized().dot(forward()) > 0.55 and far > 190.0 and far < 780.0
+	if r.left > 0:
+		r.wait -= dt
+		if r.wait <= 0.0:
+			r.left -= 1
+			r.wait = 0.13 if r.left > 0 else 1.5
+			_fire_at_ship(r)
+		return
+	if not sees:
+		r.charge = maxf(0.0, r.charge - dt * 3.0)
+		return
+	r.wait -= dt
+	if r.wait <= 0.0:
+		r.charge += dt / CHARGE
+		if r.charge >= 1.0:
+			r.charge = 0.0
+			r.left = 4
+			r.wait = 0.0
+
+## Aims at where the ship will be if it flies straight on.
+func _fire_at_ship(r: Raider) -> void:
+	var nose := r.pos + r.vel.normalized() * 15.0
+	var t := nose.distance_to(pos) / SLUG_SPEED
+	for i in 4:
+		t = (pos + velocity() * t).distance_to(nose) / SLUG_SPEED
+	var k := Slug.new()
+	k.pos = nose
+	k.vel = (pos + velocity() * t + _in_ball(3.5) - nose).normalized() * SLUG_SPEED
+	slugs.append(k)
+	events.append({t = "enemy_shot", pos = nose})
+
+func _slug_hits_rock(k: Slug) -> bool:
+	for r in rocks:
+		if r.pos.distance_squared_to(k.pos) < (r.r + 2.0) * (r.r + 2.0):
+			events.append({t = "spark" if r.kind == STEEL else "chip", pos = k.pos, r = r.r})
+			return true
+	return false
+
+## Small rocks burst on a raider; big ones and steel end it.
+func _raider_hits_rock(r: Raider) -> bool:
+	for i in range(rocks.size() - 1, -1, -1):
+		var k := rocks[i]
+		var room := k.r + RAIDER_R * 0.6
+		if k.pos.distance_squared_to(r.pos) > room * room:
+			continue
+		if k.kind == STEEL or k.r > 9.0:
+			_down(r, false)
+			return true
+		events.append({t = "boom", pos = k.pos, r = k.r, vel = k.vel, kind = k.kind, points = 0})
+		rocks.remove_at(i)
+	return false
+
+## True if a raider stops the shot before a rock does.
+func _bolt_hits_raider(from: Vector3, move: Vector3, before: float) -> bool:
+	for r in raiders:
+		var d := r.pos - from
+		var k := clampf(d.dot(move) / move.length_squared(), 0.0, 1.0)
+		if k < before and (d - move * k).length() < RAIDER_R + 1.0:
+			r.hp -= 1
+			r.flash = 1.0
+			if r.hp > 0:
+				events.append({t = "chip", pos = from + move * k, r = RAIDER_R})
+			else:
+				_down(r, true)
+			return true
+	return false
+
+func _down(r: Raider, mine: bool) -> void:
+	var worth := 0
+	if mine:
+		kills += 1
+		raiders_down += 1
+		chain += 2.0
+		worth = 250 * multiplier()
+		score += worth
+		if rng.randf() < 0.5:
+			_add_pickup(r.pos, REPAIR if hull < 80.0 else FUEL)
+	events.append({t = "raider_down", pos = r.pos, vel = r.vel, points = worth})
+	raiders.erase(r)
+
 ## Steel in the way: shots do nothing to it, so whoever only flies straight and
 ## shoots doesn't arrive.
 func _lay_steel() -> void:
@@ -938,7 +1155,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05][mini(level, 3) - 1] as float) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85][mini(level, 4) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()

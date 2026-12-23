@@ -82,6 +82,19 @@ func _decide(s: Sim) -> void:
 			danger = r
 			worst = urgent
 	_controls.fire = false
+	if dodges and danger == null:
+		for k in s.slugs:
+			var rel := k.vel - s.velocity()
+			var d := k.pos - s.pos
+			var t := -d.dot(rel) / rel.length_squared()
+			if t < 0.0 or t > lerpf(0.7, 1.5, skill):
+				continue
+			var miss := b.inverse() * (d + rel * t)
+			if miss.length() < 9.0:
+				var away := -Vector2(miss.x, miss.y)
+				# Aimed right at it: go on turning the way it already does.
+				want = (away.normalized() if away.length() > 4.0 else Vector2(1, 0.4) * (1.0 if s.turn.x >= 0.0 else -1.0)).normalized()
+				break
 	if danger != null:
 		var rel := danger.vel - s.velocity()
 		var d := danger.pos - s.pos
@@ -94,6 +107,13 @@ func _decide(s: Sim) -> void:
 		if danger.kind != Sim.STEEL:
 			_aim_at(s, danger)
 	else:
+		for r in s.raiders:
+			var d := r.pos - s.pos
+			if d.length() < 620.0 and d.normalized().dot(-b.z) > 0.85:
+				_controls.aim = r.pos + r.vel * d.length() / Sim.BOLT_SPEED + Vector3(rng.randfn(), rng.randfn(), rng.randfn()) * lerpf(0.05, 0.012, skill) * d.length()
+				_controls.fire = true
+				_controls.stick = want
+				return
 		for r in s.rocks:
 			var d := r.pos - s.pos
 			if r.kind != Sim.STEEL and d.length() < 260.0 and d.normalized().dot(-b.z) > 0.97:

@@ -492,7 +492,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -539,6 +539,92 @@ func test_swarm_has_fuel_that_blows_it_up() -> bool:
 	s._blow_up(s.pickups[0])
 	run(s, Sim.Controls.new(), 0.6)
 	ok(s.rocks.size() < 6, "the can clears it (%d left)" % s.rocks.size())
+	return true
+
+## The user's wish: raiders pass by and shoot, but don't hunt the player down.
+func test_raiders_pass_by_once() -> bool:
+	for kind in 3:
+		for i in 8:
+			var s := empty(i + 1)
+			s.raids = kind
+			s._raid()
+			ok(not s.raiders.is_empty(), "somebody comes")
+			var r := s.raiders[0]
+			if kind < 2:
+				ok(r.pos.distance_to(s.pos) > 480.0, "from far away (%.0f)" % r.pos.distance_to(s.pos))
+			var bend := r.bend
+			var c := Sim.Controls.new()
+			c.stick = Vector2(0.5, 0.2)      # fly somewhere else
+			var turned := 0.0
+			var before := r.vel.normalized()
+			for k in 1200:
+				s.hull = 100.0
+				s.fuel = 90.0
+				s.step(1.0 / 60.0, c)
+				turned = maxf(turned, before.angle_to(r.vel.normalized()))
+			ok(turned < 1.0 and r.bend == bend, "it doesn't turn after the ship (%.2f)" % turned)
+			ok(s.raiders.is_empty(), "and is gone")
+	return true
+
+func test_raider_shots_can_be_dodged() -> bool:
+	var straight := 0
+	var swerved := 0
+	for i in 12:
+		for swerve in [false, true]:
+			var s := empty(i + 1)
+			s.raids = 0
+			s._raid()
+			var c := Sim.Controls.new()
+			var bursts := 0
+			for k in 420:
+				# Starts to turn a quarter of a second after the shots leave.
+				if swerve and not s.slugs.is_empty() and s.slugs[0].life < 2.75:
+					c.stick = Vector2(1, 0)
+				s.step(1.0 / 60.0, c)
+				bursts += s.events.filter(func(e): return e.t == "enemy_shot").size()
+				s.events.clear()
+			ok(bursts >= 4, "it shoots (%d)" % bursts)
+			if swerve:
+				swerved += s.hits
+			else:
+				straight += s.hits
+	ok(straight >= 9, "flying straight on gets hit (%d in 12)" % straight)
+	ok(swerved <= 3, "swerving helps (%d in 12)" % swerved)
+	return true
+
+func test_raiders_can_be_shot_and_crash() -> bool:
+	var s := empty()
+	s._raid()
+	var r := s.raiders[0]
+	r.pos = Vector3(0, 0, -400)
+	r.vel = Vector3.ZERO
+	r.bend = Vector3.ZERO
+	var c := Sim.Controls.new()
+	c.fire = true
+	c.aim = r.pos
+	run(s, c, 1.2)
+	ok(s.raiders_down == 1 and s.score >= 250, "shots bring it down")
+	for kind in 2:
+		s = empty()
+		s._raid()
+		r = s.raiders[0]
+		r.vel = Vector3(0, 0, 100)
+		r.bend = Vector3.ZERO
+		r.pos = Vector3(300, 0, -500)
+		var k := rock(s, Vector3(300, 0, -440), 15.0 if kind else 4.0)
+		if kind:
+			k.kind = Sim.STEEL
+		run(s, Sim.Controls.new(), 0.8)
+		ok(s.raiders.is_empty() == (kind == 1), "steel ends it, a small rock doesn't")
+		ok(s.score < 50 and s.rocks.has(k) == (kind == 1), "and that earns nothing")
+	s = empty()
+	s._raid()
+	s.raiders[0].pos = Vector3(60, 0, -500)
+	s.raiders[0].vel = Vector3.ZERO
+	s._add_pickup(Vector3(0, 0, -500), Sim.FUEL)
+	s._blow_up(s.pickups[0])
+	run(s, Sim.Controls.new(), 0.5)
+	ok(s.raiders_down == 1, "so does a fuel blast")
 	return true
 
 ## Shots only spark on steel.

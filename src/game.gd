@@ -18,7 +18,7 @@ var freeze := 0.0
 var hurt := 0.0
 var hurt_side := 0.0
 var end_age := 0.0
-var best := {1: 0, 2: 0, 3: 0}
+var best := {1: 0, 2: 0, 3: 0, 4: 0}
 var flight := 1
 var muted := false
 var invert := false
@@ -171,6 +171,16 @@ func _stage(what: String) -> void:
 				r.age = 9.0
 			sim.pickups[-1].pos -= way * 800.0
 			_begin()
+		"raid":
+			# Raiders (--flight=4): --s=0 from ahead, 1 across, 2 from behind.
+			lesson = 99
+			_hands_off = bot.skill < 0.0
+			if _hands_off:
+				bot = null
+			sim._face((sim.planet_pos - sim.pos).normalized())
+			sim.raids = int(_args.get("s", "0"))
+			sim._raid()
+			_begin()
 		"kinds":
 			# A harmless rock, one on its way here and one with fuel, close by.
 			bot = null
@@ -320,7 +330,7 @@ func _input(e: InputEvent) -> void:
 		match (e as InputEventKey).physical_keycode:
 			KEY_ENTER, KEY_KP_ENTER:
 				go = true
-			KEY_1, KEY_2, KEY_3:
+			KEY_1, KEY_2, KEY_3, KEY_4:
 				if screen == "title":
 					_pick((e as InputEventKey).physical_keycode - KEY_0)
 				return
@@ -506,6 +516,9 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 		return
 	if sim.level == 3 and lesson >= 3 and sim.time < 6.0:
 		hud.prompt = "BIG ROCKS BREAK INTO PIECES HERE: SHOOT THEM EARLY"
+		return
+	if sim.level == 4 and lesson >= 3 and sim.raids > 0 and sim.time < 11.0:
+		hud.prompt = "RAIDERS FLY PAST AND SHOOT: SWERVE, OR SHOOT THEM FIRST"
 		return
 	if steel_told < 3.0:
 		for r in sim.rocks:

@@ -15,7 +15,7 @@ var _rib := 0
 var _entry := 0.0            # seconds left of diving into a planet's air
 
 func _ready() -> void:
-	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
+	for f in ["shot1", "shot2", "shot3", "boom_small1", "boom_small2", "boom_mid1", "boom_mid2", "boom_big", "boom_fuel", "whoosh1", "whoosh2", "hit", "chip", "clang", "crash", "enemy_shot", "flyby", "engine", "rush", "alarm", "powerdown", "fuel", "repair", "win", "lose", "music"]:
 		_s[f] = load("res://assets/sounds/%s.wav" % f)
 	for f in ["engine", "rush", "music"]:
 		var w: AudioStreamWAV = _s[f]
@@ -78,6 +78,12 @@ func show_events(s: Sim) -> void:
 				play("shot%d" % (1 + _shots % 3), 0.34, randf_range(0.94, 1.06))
 			"chip":
 				play_at("chip", e.pos, 0.8, randf_range(0.8, 1.2))
+			"enemy_shot":
+				play_at("enemy_shot", e.pos, 1.5, randf_range(0.92, 1.08))
+			"flyby":
+				play_at("flyby", s.pos + s.basis().x * signf(e.side) * 24.0, 1.4, randf_range(0.92, 1.08))
+			"raider_down":
+				play_at("boom_big", e.pos, 1.9, randf_range(1.05, 1.2))
 			"spark":
 				play_at("clang", e.pos, 0.55, randf_range(0.85, 1.25))
 			"boom":

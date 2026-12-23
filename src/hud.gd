@@ -56,6 +56,10 @@ func show_events() -> void:
 				if e.points > 0:
 					_mark = 1.0
 					_pop(e.pos, "+%d" % e.points, PALE, 20 if e.r < 10.0 else 30)
+			"raider_down":
+				if e.points > 0:
+					_mark = 1.0
+					_pop(e.pos, "RAIDER +%d" % e.points, RED.lightened(0.35), 32)
 			"fuel_boom":
 				_mark = 1.0
 				_pop(e.pos, "FUEL BLAST +%d" % e.points, GOLD, 30)
@@ -79,7 +83,7 @@ func show_events() -> void:
 				_say("LOW FUEL", RED, 1.6)
 			"hit":
 				_hull_flash = 1.0
-				_say("SCRAPED" if e.graze else "HIT!", RED, 0.9)
+				_say("SHOT!" if e.get("shot", false) else "SCRAPED" if e.graze else "HIT!", RED, 0.9)
 
 func _pop(at: Vector3, words: String, tint: Color, size_: int) -> void:
 	_pops.append({at = at, words = words, tint = tint, size = size_, age = 0.0, spot = null})
@@ -116,6 +120,7 @@ func _draw() -> void:
 		return
 	if screen == "play" or screen == "paused":
 		_draw_cans()
+		_draw_raiders()
 		_draw_pops()
 		_draw_goal()
 		_draw_gauges()
@@ -173,6 +178,17 @@ func _draw_cans() -> void:
 		for k: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
 			var c := at + k * r
 			draw_polyline(PackedVector2Array([c - Vector2(k.x * r * 0.5, 0), c, c - Vector2(0, k.y * r * 0.5)]), Color(tint, 0.9), 2.0, true)
+
+## Red brackets round raiders, open at the sides; brighter while they charge.
+func _draw_raiders() -> void:
+	for r in sim.raiders:
+		if camera.is_position_behind(r.pos):
+			continue
+		var at := camera.unproject_position(r.pos)
+		var k := clampf(9000.0 / maxf(r.pos.distance_to(sim.pos), 1.0), 15.0, 80.0)
+		var tint := RED.lerp(Color.WHITE, r.charge * 0.7)
+		for y: float in [-1.0, 1.0]:
+			draw_polyline(PackedVector2Array([at + Vector2(-k, y * k * 0.35), at + Vector2(-k * 0.6, y * k * 0.7), at + Vector2(k * 0.6, y * k * 0.7), at + Vector2(k, y * k * 0.35)]), Color(tint, 0.55 + 0.45 * r.charge), 2.0 + 1.5 * r.charge, true)
 
 func _draw_goal() -> void:
 	if sim.inside:
@@ -278,6 +294,8 @@ func _draw_radar(c: Vector2, r: float) -> void:
 		var d := inv * (k.pos - sim.pos)
 		if d.length() < 520.0:
 			_blip(c, r, flat, d / 520.0, Color(0.5, 0.6, 1.0, 0.55).lerp(RED, clampf(k.heat * 3.0, 0, 1)), 2.0 + k.heat * 3.0, 0)
+	for k in sim.raiders:
+		_blip(c, r, flat, (inv * (k.pos - sim.pos) / 900.0).limit_length(1.0), RED, 7.0, 3)
 	for p in sim.pickups:
 		var d := inv * (p.pos - sim.pos) / 700.0
 		_blip(c, r, flat, d.limit_length(1.0), GOLD if p.kind == Sim.FUEL else GREEN, 5.0, 1)
@@ -297,6 +315,8 @@ func _blip(c: Vector2, r: float, flat: float, d: Vector3, tint: Color, s: float,
 			draw_circle(top, s, tint)
 		1:
 			draw_rect(Rect2(top - Vector2(s, s) * 0.8, Vector2(s, s) * 1.6), tint)
+		3:
+			draw_colored_polygon(PackedVector2Array([top + Vector2(0, -s), top + Vector2(s, s * 0.8), top + Vector2(-s, s * 0.8)]), tint)
 		2:
 			draw_colored_polygon(PackedVector2Array([top + Vector2(0, -s), top + Vector2(s, 0), top + Vector2(0, s), top + Vector2(-s, 0)]), tint)
 			draw_arc(top, s + 4.0 + sin(_t * 4.0), 0, TAU, 24, Color(tint, 0.6), 1.5, true)

@@ -250,7 +250,31 @@ def music():
     return drive(out, 1.1)
 
 
+def enemy_shot():
+    """Lower and rougher than the player's gun, so the ear can tell them apart."""
+    r = random.Random(44)
+    c = n(0.34)
+    buzz = env(sweep(c, lambda t: 95 + 560 * math.exp(-t * 13), saw), lambda t: min(1, t / 0.004) * math.exp(-t * 13))
+    ring = env(sweep(c, lambda t: 190 + 900 * math.exp(-t * 11)), lambda t: math.exp(-t * 16))
+    snap = env(low(noise(r, c), 1800), lambda t: math.exp(-t * 60))
+    return drive(add(gain(low(buzz, 2600), 0.8), gain(ring, 0.5), gain(snap, 0.7)), 2.2)
+
+
+def flyby():
+    """Two engines going past: the pitch drops as they leave."""
+    r = random.Random(45)
+    sec = 1.3
+    c = n(sec)
+    hump = lambda t: math.exp(-((t - 0.42) / (0.15 if t < 0.42 else 0.30)) ** 2)
+    fall = lambda t: 1.0 + 0.32 * math.tanh((0.42 - t) * 9)
+    tone = add(sweep(c, lambda t: 118 * fall(t), saw), sweep(c, lambda t: 163 * fall(t), saw), sweep(c, lambda t: 121 * fall(t), saw))
+    air = low(noise(r, c), lambda t: 400 + 3000 * hump(t))
+    out = env(add(gain(low(tone, 1500), 0.4), gain(air, 1.5)), hump)
+    return env(drive(out, 1.5), lambda t: min(1, (sec - t) / 0.1))
+
+
 JOBS = {
+    "enemy_shot": enemy_shot, "flyby": flyby,
     "shot1": lambda: shot(1), "shot2": lambda: shot(2), "shot3": lambda: shot(3),
     "boom_small1": lambda: boom(1, 0.0), "boom_small2": lambda: boom(2, 0.08),
     "boom_mid1": lambda: boom(3, 0.4), "boom_mid2": lambda: boom(4, 0.5),

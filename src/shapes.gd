@@ -281,6 +281,27 @@ func _ship_wing(side: float) -> void:
 	paint = LAMP
 	skin([_oval(0.35, 0.156, 0.156, side * 2.1, -0.30, 12), _oval(0.43, 0.156, 0.156, side * 2.1, -0.30, 12)])
 
+## A raider: a flat dark body between two claws that reach forward.
+static func raider() -> ArrayMesh:
+	var s := Shapes.new()
+	s.shine = 0.4
+	s.paint = DARK
+	s.skin([_oval(-2.6, 0.08, 0.05, 0, 0, 14), _oval(-2.1, 0.30, 0.16, 0, 0, 14), _oval(-0.8, 0.62, 0.34, 0, 0.02, 14), _oval(0.8, 0.86, 0.46, 0, 0.02, 14), _oval(2.0, 0.62, 0.36, 0, 0, 14)])
+	s.loft([_box(-0.6, 0.16, 0.10, 0, 0.36), _box(0.3, 0.26, 0.26, 0, 0.50), _box(1.9, 0.10, 0.70, 0, 0.74)])
+	for side: float in [-1.0, 1.0]:
+		s.paint = HULL
+		s.shine = 0.6
+		s.loft([_blade(side * 0.6, 0.02, -0.5, 1.9, 0.20), _blade(side * 1.5, 0.22, -0.7, 1.3, 0.14), _blade(side * 2.3, 0.10, -1.5, 0.4, 0.10), _blade(side * 2.62, -0.32, -3.3, -0.9, 0.05)])
+		s.paint = LAMP
+		s.shine = 0.0
+		s.loft([_blade(side * 0.8, 0.08, 1.70, 1.82, 0.05), _blade(side * 1.5, 0.23, 1.28, 1.40, 0.05), _blade(side * 2.3, 0.10, 0.38, 0.50, 0.04)])
+		s.loft([_box(-1.6, 0.05, 0.03, side * 0.30, 0.17), _box(-0.9, 0.05, 0.03, side * 0.40, 0.29)])
+		s.paint = METAL
+		s.skin([_oval(1.7, 0.30, 0.26, side * 0.42, 0, 12), _oval(2.5, 0.24, 0.21, side * 0.42, 0, 12)])
+		s.paint = GLOW
+		s.face(_oval(2.51, 0.20, 0.17, side * 0.42, 0, 12), Vector3.BACK)
+	return s.done()
+
 static func canopy() -> ArrayMesh:
 	var s := Shapes.new()
 	s.shine = 0.0
