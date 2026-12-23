@@ -90,10 +90,10 @@ func _ready() -> void:
 	var round_ := SphereMesh.new()
 	round_.radius = 1.0
 	round_.height = 2.0
-	round_.radial_segments = 64
-	round_.rings = 32
+	round_.radial_segments = 48
+	round_.rings = 24
 	_steel.mesh = round_
-	_steel.instance_count = 100
+	_steel.instance_count = 240
 	_steel.visible_instance_count = 0
 	_place(_steel, _steel_mat)
 	_tails.transform_format = MultiMesh.TRANSFORM_3D
@@ -582,7 +582,7 @@ func _show_rocks(s: Sim) -> void:
 		var clear := near_fade(r.pos.distance_to(camera.position), r.r)
 		if clear <= 0.0:
 			continue
-		if n >= (100 if r.kind == Sim.STEEL else 200) or hidden_by_walls(s, r):
+		if n >= (240 if r.kind == Sim.STEEL else 200) or hidden_by_walls(s, r):
 			continue
 		# New rocks fade in at their full size. Growing would look like rushing
 		# closer, and the end of it like braking.

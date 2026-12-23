@@ -492,7 +492,7 @@ func test_doing_nothing_loses() -> bool:
 	return true
 
 ## How often each kind of player should reach each planet, in 10 flights.
-const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
+const EXPECT := {1: {0.0: [6, 10], 0.5: [8, 10], 1.0: [8, 10]}, 2: {0.0: [0, 6], 0.5: [6, 10], 1.0: [8, 10]}, 3: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 4: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}, 5: {0.0: [0, 7], 0.5: [5, 10], 1.0: [8, 10]}}
 
 func play_bot(skill: float, level: int) -> void:
 	var won := 0
@@ -625,6 +625,41 @@ func test_raiders_can_be_shot_and_crash() -> bool:
 	s._blow_up(s.pickups[0])
 	run(s, Sim.Controls.new(), 0.5)
 	ok(s.raiders_down == 1, "so does a fuel blast")
+	return true
+
+## Each machine turns as one piece, and at every moment there is a way through.
+func test_machines_turn_and_can_be_passed() -> bool:
+	for kind in 3:
+		for i in 6:
+			var s := empty(i + 1)
+			s._face(Vector3(0, 0, -1))
+			s._build_machine(Vector3(0, 0, -1), 600.0, Vector3.ZERO, Vector3.RIGHT, Vector3.UP, kind)
+			var parts := s.rocks.duplicate()
+			ok(parts.size() > 20 and parts.size() < 60, "machine %d has %d parts" % [kind, parts.size()])
+			var arm := (parts[3].pos as Vector3).distance_to(parts[4].pos)
+			for t in 5:
+				run(s, Sim.Controls.new(), 0.4)
+				# Room for the ship, within reach of the straight line?
+				var best := 0.0
+				for k in 200:
+					var at := Vector2.from_angle(k * 2.4) * 110.0 * sqrt(k / 200.0)
+					var room := 99.0
+					for r in parts:
+						room = minf(room, at.distance_to(Vector2(r.pos.x, r.pos.y)) - r.r)
+					best = maxf(best, room)
+				ok(best > 9.0, "machine %d leaves room (%.0f)" % [kind, best])
+			ok(absf((parts[3].pos as Vector3).distance_to(parts[4].pos) - arm) < 0.1, "it keeps its shape")
+			ok(parts[5].pos.distance_to(parts[5].hub) > 10.0 and parts[5].vel.length() > 5.0, "and turns")
+	return true
+
+func test_fuel_blows_a_machine_apart() -> bool:
+	for kind in 3:
+		var s := empty()
+		s._build_machine(Vector3(0, 0, -1), 600.0, Vector3.ZERO, Vector3.RIGHT, Vector3.UP, kind)
+		s._add_pickup(Vector3(30, 20, -555), Sim.FUEL)
+		s._blow_up(s.pickups[0])
+		run(s, Sim.Controls.new(), 1.2)
+		ok(s.rocks.all(func(r): return r.loose), "every part flies off")
 	return true
 
 ## Shots only spark on steel.

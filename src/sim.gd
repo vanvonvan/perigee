@@ -160,6 +160,8 @@ var slugs: Array[Slug] = []
 var raids := 0
 var raiders_down := 0
 var _raid_in := 4.0
+var machines := 0
+var _machine_in := 300.0     # units of flight until the next machine
 var events: Array[Dictionary] = []
 
 var _next_id := 0
@@ -506,11 +508,13 @@ func _set_loose(r: Rock, vel: Vector3) -> void:
 
 ## Thrown steel knocks other steel away, like billiard balls.
 func _knock_steel() -> void:
-	for a in rocks:
+	var heard := 0
+	var steel := rocks.filter(func(r: Rock) -> bool: return r.kind == STEEL)
+	for a: Rock in steel:
 		if not a.loose:
 			continue
-		for b in rocks:
-			if b.kind != STEEL or b == a or b.loose and b.id < a.id:
+		for b: Rock in steel:
+			if b == a or b.loose and b.id < a.id:
 				continue
 			var d := b.pos - a.pos
 			if d.length() >= a.r + b.r or d.length() < 0.01:
@@ -524,7 +528,10 @@ func _knock_steel() -> void:
 			var hit := 1.9 * hard / (ma + mb)
 			_set_loose(b, b.vel + n * hit * ma)
 			a.vel -= n * hit * mb
-			events.append({t = "spark", pos = a.pos + n * a.r})
+			# A machine blown apart would clang forty times at once.
+			heard += 1
+			if heard <= 2:
+				events.append({t = "spark", pos = a.pos + n * a.r})
 
 ## The wave throws the ship aside and turns its nose away, but never hurts it,
 ## nor lets it be hurt by a rock it is thrown into.
@@ -922,6 +929,10 @@ func _spawn(dt: float) -> void:
 		_swarm_in -= dt * speed
 		if _swarm_in <= 0.0:
 			_lay_swarm()
+	if level == 5:
+		_machine_in -= dt * speed
+		if _machine_in <= 0.0:
+			_lay_machine()
 	if level == 4:
 		_raid_in -= dt
 		if _raid_in <= 0.0:
@@ -1155,7 +1166,7 @@ func _lay_steel() -> void:
 	if way.dot(forward()) < 0.4:
 		_steel_in = 60.0         # not on the way at all: wait
 		return
-	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85][mini(level, 4) - 1] as float) * rng.randf_range(0.8, 1.2)
+	_steel_in = lerpf(1100.0, 620.0, progress()) * ([1.0, 0.8, 1.05, 0.85, 1.3][mini(level, 5) - 1] as float) * rng.randf_range(0.8, 1.2)
 	var right := way.cross(Vector3.UP).normalized()
 	var up := right.cross(way)
 	var k := rng.randf()
@@ -1188,6 +1199,70 @@ func _lay_steel() -> void:
 		# Often with a can in front: shoot it, and the wall flies apart.
 		if rocks[-1].kind == STEEL and rng.randf() < 0.6:
 			_add_pickup(pos + way * (far - 30.0) + (right * (1.0 if rng.randf() < 0.5 else -1.0) + up * (1.0 if rng.randf() < 0.5 else -1.0)) * 21.5, FUEL)
+
+## A machine of steel balls turns across the way: 0 long arms, 1 a wheel inside
+## a wheel, 2 two bars that cut across each other like scissors. There is always
+## room between the arms, but it moves.
+func _lay_machine() -> void:
+	var way := (planet_pos - pos).normalized()
+	if way.dot(forward()) < 0.4:
+		_machine_in = 60.0
+		return
+	_machine_in = lerpf(1500.0, 950.0, progress()) * rng.randf_range(0.85, 1.15)
+	var far := first_seen(20.0, speed)
+	if gap() < far + 400.0:
+		return
+	machines += 1
+	var kind := (machines - 1) % 3 if machines <= 3 else rng.randi() % 3
+	var right := way.cross(Vector3.UP).normalized()
+	var up := right.cross(way)
+	var hub := right * rng.randf_range(-30.0, 30.0) + up * rng.randf_range(-20.0, 20.0)
+	_build_machine(way, far, hub, right, up, kind)
+	# Later they come in pairs, one close behind the other.
+	if progress() > 0.4 and rng.randf() < 0.45:
+		_build_machine(way, far + 260.0, right * rng.randf_range(-60.0, 60.0) + up * rng.randf_range(-40.0, 40.0), right, up, (kind + 1 + rng.randi() % 2) % 3)
+	if rng.randf() < 0.55:
+		var a := rng.randf_range(0.0, TAU)
+		_add_pickup(pos + way * (far - 45.0) + hub + (right * cos(a) + up * sin(a)) * 40.0, FUEL)
+
+func _build_machine(way: Vector3, far: float, hub: Vector3, right: Vector3, up: Vector3, kind: int) -> void:
+	var hand := 1.0 if rng.randf() < 0.5 else -1.0
+	var start := rng.randf_range(0.0, TAU)
+	# One ball at an angle and a distance from the hub.
+	var ball := func(a: float, out: float, r: float, wheel: float, deep: float) -> void:
+		_add_part(pos + way * (far + deep) + hub, (right * cos(a) + up * sin(a)) * out, r, way * wheel * hand)
+	match kind:
+		0:
+			var arms := 3 + rng.randi() % 2
+			var pace := rng.randf_range(0.42, 0.60)
+			ball.call(0.0, 0.0, 22.0, pace, 0.0)
+			for i in arms:
+				for k in 8:
+					ball.call(start + i * TAU / arms, 32.0 + k * 20.5, 14.0 if k == 7 else 10.5, pace, 0.0)
+		1:
+			# Each wheel has gaps; the two turn against each other.
+			ball.call(0.0, 0.0, 16.0, 0.5, 0.0)
+			for i in 30:
+				if i % 10 < 7:
+					ball.call(start + i * TAU / 30.0, 104.0, 10.8, 0.38, 0.0)
+			for i in 14:
+				if i % 7 < 5:
+					ball.call(start + i * TAU / 14.0, 52.0, 11.5, -0.75, 0.0)
+		2:
+			for bar in 2:
+				ball.call(0.0, 0.0, 17.0, 0.5, bar * 60.0)
+				for i in 2:
+					for k in 8:
+						ball.call(start + bar * 1.3 + i * PI, 27.0 + k * 20.5, 14.0 if k == 7 else 10.5, 0.55 * (1.0 if bar == 0 else -1.0), bar * 60.0)
+
+## The balls of a machine turn as one with it.
+func _add_part(hub: Vector3, off: Vector3, r: float, wheel: Vector3) -> void:
+	var k := _add_rock(hub + off, wheel.cross(off), r)
+	k.kind = STEEL
+	k.hub = hub
+	k.wheel = wheel
+	k.axis = wheel.normalized()
+	k.spin = wheel.length()
 
 func _turn(r: Rock, dt: float) -> void:
 	r.pos = r.hub + (r.pos - r.hub).rotated(r.wheel.normalized(), r.wheel.length() * dt)
