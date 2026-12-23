@@ -674,15 +674,15 @@ func star_sim(off: float) -> Sim:
 
 ## Too close falls in, close is thrown on for free, far away feels nothing.
 func test_dead_star_pulls_and_throws() -> bool:
-	for off: float in [0.0, 30.0, 50.0]:
+	for off: float in [0.0, 60.0, 120.0, 180.0]:
 		var s := star_sim(off)
 		run(s, Sim.Controls.new(), 7.0)
 		ok(s.state == Sim.LOST and s.lost_to == "PULLED INTO A DEAD STAR", "%.0f beside it falls in" % off)
-	for off: float in [125.0, 150.0]:
+	for off: float in [230.0, 250.0]:
 		var s := star_sim(off)
 		var fastest := 0.0
 		var used := 0.0
-		for i in 600:
+		for i in 900:
 			var before := s.fuel
 			s.step(1.0 / 60.0, Sim.Controls.new())
 			fastest = maxf(fastest, s.speed)
@@ -695,6 +695,16 @@ func test_dead_star_pulls_and_throws() -> bool:
 	var s := star_sim(900.0)
 	run(s, Sim.Controls.new(), 8.0)
 	ok(s.swings == 0 and absf(s.pos.x) < 0.1, "a far one does nothing")
+	# The pull grows steeply: the user found it weak, and in life it is fierce close by.
+	var pulls: Array[float] = []
+	for far in [400.0, 200.0, 100.0]:
+		s = star_sim(0.0)
+		s.stars[0].pos = Vector3(far, 0, 0)
+		for i in 60:
+			s.pos = Vector3.ZERO
+			s._pull(1.0 / 60.0)
+		pulls.append(s._fall.length())
+	ok(pulls[0] < 10.0 and pulls[1] > 20.0 and pulls[2] > 90.0, "soft far out, savage close in (%s)" % [pulls])
 	# Whoever aims right at it can still turn away in time.
 	s = star_sim(0.0)
 	var c := Sim.Controls.new()

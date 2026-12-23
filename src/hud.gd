@@ -205,6 +205,9 @@ func _draw_stars() -> void:
 		for i in 24:
 			var from := TAU * i / 24.0 + _t * 0.25
 			draw_arc(at, r, from, from + TAU / 48.0, 5, Color(CYAN, 0.75 * a), 2.0, true)
+		# Inside this one only luck and boosting help.
+		var red := r * Sim.NO_RETURN / Sim.SWING_R
+		draw_arc(at, red, 0, TAU, 64, Color(RED, (0.45 + 0.35 * sim.near_star) * a), 1.5 + 2.0 * sim.near_star, true)
 		if far < 1100.0:
 			_text(at - Vector2(0, r + 14.0), "SWING", 20, Color(CYAN, a), 0)
 

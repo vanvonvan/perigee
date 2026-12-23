@@ -273,25 +273,85 @@ def flyby():
     return env(drive(out, 1.5), lambda t: min(1, (sec - t) / 0.1))
 
 
+def band(buf, freq, q):
+    """A resonant band-pass (state variable filter); freq is a function of seconds."""
+    lo = bp = 0.0
+    out = []
+    f = 0.0
+    for i, x in enumerate(buf):
+        if i % 32 == 0:
+            f = 2 * math.sin(math.pi * min(freq(i / RATE), RATE / 7) / RATE)
+        lo += f * bp
+        bp += f * (x - lo - bp / q)
+        out.append(bp / q)
+    return out
+
+
+def hall(buf, sec, wet):
+    """A big dark room: eight echoes that feed themselves, blurred by two all-passes."""
+    size = len(buf) + n(sec)
+    dry = buf + [0.0] * (size - len(buf))
+    tail = [0.0] * size
+    for d in (0.0297, 0.0371, 0.0411, 0.0437, 0.0533, 0.0617, 0.0719, 0.0833):
+        k = n(d)
+        keep = 10 ** (-3 * d / sec)
+        line, soft = [0.0] * k, 0.0
+        for i in range(size):
+            y = line[i % k]
+            soft += 0.28 * (y - soft)
+            line[i % k] = dry[i] + soft * keep
+            tail[i] += y / 8
+    for d in (0.005, 0.0017):
+        k = n(d)
+        line = [0.0] * k
+        for i in range(size):
+            y = line[i % k]
+            x = tail[i] + 0.7 * y
+            line[i % k] = x
+            tail[i] = y - 0.7 * x
+    return [a + wet * b for a, b in zip(dry, tail)]
+
+
 def well():
-    """The deep, uneasy drone of a dead star."""
+    """Close to a dead star: no notes, only weight. A rumble that heaves, air
+    being torn, and the hull groaning under the strain."""
     r = random.Random(61)
-    c = n(4.4)
-    hum = [0.8 * math.sin(TAU * 41 * i / RATE) + 0.7 * math.sin(TAU * 43.5 * i / RATE) + 0.45 * math.sin(TAU * 61.5 * i / RATE + math.sin(TAU * 1.5 * i / RATE)) + 0.25 * saw(TAU * 82.5 * i / RATE) for i in range(c)]
-    return loop(drive(add(low(hum, 320), gain(low(noise(r, c), 90), 2.5)), 1.3), 0.4)
+    sec = 9.0
+    c = n(sec)
+    deep = low(low(noise(r, c), 95), 95)
+    heave = lambda t: 0.62 + 0.25 * math.sin(TAU * t / 3.1) + 0.13 * math.sin(TAU * t / 1.27 + 1)
+    torn = band(noise(r, c), lambda t: 210 + 95 * math.sin(TAU * t / 4.3) + 40 * math.sin(TAU * t / 1.9), 3.5)
+    body = add(gain(env(deep, heave), 9.0), gain(env(torn, lambda t: 0.5 + 0.5 * math.sin(TAU * t / 2.6) ** 2), 5.0))
+    # Groans: a slipping, uneven rasp through the hull's own resonances.
+    for _ in range(5):
+        at, long, f = r.uniform(0.3, sec - 2.2), r.uniform(0.7, 1.4), r.uniform(26, 44)
+        m = n(long)
+        ph, slip = 0.0, []
+        for i in range(m):
+            ph += f * (1 + 0.35 * math.sin(TAU * 0.9 * i / RATE)) / RATE * r.uniform(0.6, 1.4)
+            slip.append(1.0 if ph % 1.0 < 0.06 else 0.0)
+        g = add(band(slip, lambda t: 172 + 30 * t, 14), gain(band(slip, lambda t: 391 - 40 * t, 18), 0.6), gain(band(slip, lambda t: 640, 16), 0.25))
+        for i, x in enumerate(g):
+            body[n(at) + i] += x * 2.2 * math.sin(math.pi * i / m) ** 2
+    return loop(drive(body, 1.6), 1.2)
 
 
 def swing():
-    """Thrown on: a rising sweep that opens into a chord."""
+    """Flung out by a dead star: a breath in, a blow in the chest, then a roar
+    that tears past and falls away into the distance."""
     r = random.Random(62)
-    sec = 1.7
-    c = n(sec)
-    up = env(low(sweep(c, lambda t: 70 + 420 * min(1, t / 0.5) ** 2, saw), lambda t: 300 + 3200 * min(1, t / 0.5)), lambda t: min(1, t / 0.05) * math.exp(-max(0, t - 0.45) * 5))
-    air = env(high(low(noise(r, c), 5200), 500), lambda t: math.exp(-((t - 0.45) / 0.22) ** 2))
-    ring = [0.0] * c
-    for f in (220, 329.63, 440, 659.25):
-        ring = add(ring, env(sweep(c, lambda t: f), lambda t: 0 if t < 0.4 else math.exp(-(t - 0.4) * 3.2)))
-    return env(drive(add(gain(up, 0.7), gain(air, 0.8), gain(ring, 0.28)), 1.3), lambda t: min(1, (sec - t) / 0.2))
+    c = n(2.4)
+    hit = 0.16
+    after = lambda t: max(0.0, t - hit)
+    breath = env(band(noise(r, c), lambda t: 250 + 2600 * min(1, t / hit) ** 2, 1.2), lambda t: (t / hit) ** 2.5 if t < hit else math.exp(-after(t) * 40))
+    blow = env(sweep(c, lambda t: 44 + 105 * math.exp(-after(t) * 8)), lambda t: 0 if t < hit else min(1, after(t) / 0.004) * math.exp(-after(t) * 2.8))
+    crack = env(low(noise(r, c), 1500), lambda t: 0 if t < hit else math.exp(-after(t) * 26))
+    roar = env(band(noise(r, c), lambda t: 130 + 1500 * math.exp(-after(t) * 2.1), 1.6), lambda t: 0 if t < hit else min(1, after(t) / 0.05) * math.exp(-after(t) * 2.0))
+    flutter = env(band(noise(r, c), lambda t: 90 + 420 * math.exp(-after(t) * 1.6), 4.0), lambda t: (0 if t < hit else math.exp(-after(t) * 1.7)) * (0.6 + 0.4 * math.sin(TAU * 17 * t * math.exp(-t * 0.35))))
+    out = drive(add(gain(breath, 5.0), gain(blow, 0.85), gain(crack, 1.6), gain(roar, 13.0), gain(flutter, 16.0)), 1.5)
+    out = hall(out, 1.6, 0.8)
+    sec = len(out) / RATE
+    return env(out, lambda t: min(1, (sec - t) / 0.5))
 
 
 JOBS = {

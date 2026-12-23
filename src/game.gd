@@ -555,7 +555,7 @@ func _teach(dt: float, c: Sim.Controls) -> void:
 		hud.prompt = "BIG ROCKS BREAK INTO PIECES HERE: SHOOT THEM EARLY"
 		return
 	if sim.level == 6 and lesson >= 3 and sim.swings == 0 and sim.stars.size() > 0 and sim.time < 30.0:
-		hud.prompt = "PASS CLOSE BY A DEAD STAR AND IT THROWS YOU ON. DON'T FALL IN"
+		hud.prompt = "A DEAD STAR PULLS YOU IN: STEER AWAY, AND IT THROWS YOU ON"
 		return
 	if sim.level == 5 and lesson >= 3 and sim.machines > 0 and sim.time < 12.0:
 		hud.prompt = "STEEL MACHINES: FLY BETWEEN THE ARMS, OR BLOW THEM APART WITH FUEL"

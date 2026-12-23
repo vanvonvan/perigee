@@ -16,9 +16,10 @@ const FIELD_N := 420
 const FRONTAL := 0.65        # how far off the middle of a sphere a crash is still head-on, 0-1
 const STEEL_CRASH := 9
 const STAR_CRASH := 10
-const PULL := 5200.0         # of a dead star: speed towards it, times the distance
-const PULL_FAR := 520.0
-const SWING_R := 150.0       # pass a star closer than this and it throws you on
+const PULL := 1.1e6          # of a dead star: speed towards it, times the distance squared
+const PULL_FAR := 640.0
+const NO_RETURN := 86.0      # here it pulls as fast as the ship can fly; boosting helps a little longer
+const SWING_R := 200.0       # pass a star closer than this and it throws you on
 const SURGE := 330.0
 const SPECK := 75.0          # new rocks start this many times their size away, so they look tiny
 const WARNING := 3.6         # and at least this many seconds of flying away
@@ -1057,13 +1058,14 @@ func _add_star() -> void:
 		k.hub = s.pos
 		k.wheel = s.axis * 95.0 / out
 	if rng.randf() < 0.6:
-		_add_pickup(s.pos - side * 95.0, FUEL)
+		_add_pickup(s.pos - side * 165.0, FUEL)
 
 ## Everything falls towards a star. Whoever passes close and gets away again is
 ## thrown on: fast for some seconds, for no fuel.
 func _pull(dt: float) -> void:
 	var want := Vector3.ZERO
 	near_star = 0.0
+	var drag := Vector2.ZERO
 	for i in range(stars.size() - 1, -1, -1):
 		var s := stars[i]
 		s.age += dt
@@ -1078,12 +1080,15 @@ func _pull(dt: float) -> void:
 			stars.remove_at(i)
 			continue
 		if far < PULL_FAR:
-			want += d / far * minf(PULL / far, 120.0) * smoothstep(PULL_FAR, PULL_FAR * 0.6, far)
-			near_star = maxf(near_star, clampf(1.0 - (far - s.r) / 260.0, 0.0, 1.0))
+			want += d / far * minf(PULL / (far * far), 420.0) * smoothstep(PULL_FAR, PULL_FAR * 0.6, far)
+			near_star = maxf(near_star, clampf(1.0 - (far - 70.0) / 280.0, 0.0, 1.0))
+			# It drags the nose round too; steering is stronger, but only just.
+			var l := basis().inverse() * d / far
+			drag += Vector2(l.x, l.y).limit_length(1.0) * minf(1.05, 9000.0 / (far * far))
 		s.least = minf(s.least, far)
 		if not s.used and s.least < SWING_R and far > s.least + 25.0 and d.dot(forward()) < 0.0:
 			s.used = true
-			var close := clampf((SWING_R - s.least) / (SWING_R - 50.0), 0.0, 1.0)
+			var close := clampf((SWING_R - s.least) / (SWING_R - 95.0), 0.0, 1.0)
 			surge = 2.2 + 1.8 * close
 			swings += 1
 			chain += 1.0 + 2.0 * close
@@ -1100,7 +1105,9 @@ func _pull(dt: float) -> void:
 			elif out < 90000.0:
 				k.vel += e / sqrt(out) * minf(900000.0 / out, 260.0) * dt
 		rocks = rocks.filter(func(k: Rock) -> bool: return not k.dead)
-	_fall = _fall.lerp(want, 1.0 - exp(-dt * 5.0))
+	_fall = _fall.lerp(want, 1.0 - exp(-dt * 6.0))
+	yaw = wrapf(yaw - drag.x * dt, -PI, PI)
+	pitch = clampf(pitch + drag.y * dt, -MAX_PITCH, MAX_PITCH)
 
 # ---- raiders ----
 

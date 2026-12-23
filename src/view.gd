@@ -676,7 +676,7 @@ func _show_stars(s: Sim) -> void:
 		m.set_shader_parameter("tilt", a.z)
 		m.set_shader_parameter("there", smoothstep(0.0, 1.2, k.age))
 	if not s.over():
-		shake = maxf(shake, s.near_star * 0.42)
+		shake = maxf(shake, s.near_star * s.near_star * 0.62)
 
 func _show_raiders(s: Sim) -> void:
 	while _raiders.size() < s.raiders.size():
@@ -782,7 +782,7 @@ func _tear(s: Sim, dt: float) -> void:
 func _show_camera(s: Sim, dt: float, real: float) -> void:
 	_cam_basis = _cam_basis.orthonormalized().slerp(s.basis(), 1.0 - exp(-dt * 6.5))
 	var rush := clampf((s.speed - Sim.CRUISE) / (Sim.BOOST - Sim.CRUISE), -0.35, 1.0)
-	camera.fov = 66.0 + 20.0 * rush
+	camera.fov = 66.0 + 20.0 * rush + 16.0 * s.near_star * s.near_star
 	var b := _cam_basis * Basis(Vector3.BACK, _bank * 0.22)
 	shake = maxf(0.0, shake - real * 1.9)
 	var k := shake * shake
