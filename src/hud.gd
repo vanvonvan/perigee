@@ -399,8 +399,11 @@ func _draw_title() -> void:
 		_text(Vector2(x, size.y - 44), cells[i][1], 20, PALE, 0, _plain)
 	_options(size.y - 16)
 
+## In rows of four, each row in the middle.
 func flight_box(k: int) -> Rect2:
-	return Rect2(size.x * 0.5 + (k - (best.size() + 1) * 0.5) * 280.0 - 130.0, size.y * 0.27 + 140.0, 260.0, 72.0)
+	var row := (k - 1) / 4
+	var many := mini(4, best.size() - row * 4)
+	return Rect2(size.x * 0.5 + ((k - 1) % 4 - many * 0.5) * 280.0 + 10.0, size.y * 0.27 + 140.0 + row * 86.0, 260.0, 72.0)
 
 func _options(y: float) -> void:
 	_text(Vector2(size.x * 0.5, y), "M  sound %s        I  up and down %s        F  full screen        Q  quit" % ["off" if muted else "on", "swapped" if invert else "normal"], 17, Color(PALE, 0.65), 0, _plain)

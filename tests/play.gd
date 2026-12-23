@@ -54,6 +54,11 @@ func play() -> void:
 	root.add_child(game)
 	await wait(5)
 	ok(game.screen == "title", "starts on the title")
+	for k in game.best:
+		var box: Rect2 = game.hud.flight_box(k)
+		ok(Rect2(Vector2.ZERO, game.hud.size).encloses(box), "planet %d's box is on the screen" % k)
+		for m in game.best:
+			ok(m == k or not box.intersects(game.hud.flight_box(m)), "and doesn't overlap another")
 	await mouse(game.hud.flight_box(2).get_center())
 	ok(game.flight == 2 and game.sim.station != null, "pointing at the station picks it")
 	await key(KEY_1)
